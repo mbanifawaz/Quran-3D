@@ -1,6 +1,7 @@
 // Recitation. One MP3 per surah with ayah and word timings from mp3quran.net; if that fails, one MP3 per
 // ayah from everyayah.com, which follows the ayah but not the word.
 import { online, request } from './net.js';
+import { ISTIADHA } from './istiadha.js';
 const API = 'https://api.mp3quran.net/v4/';
 const AYAH_FILES = 'https://everyayah.com/data/';
 const DEFAULT = 'mahmoud-husary/r1';
@@ -8,6 +9,7 @@ const FALLBACK = {   // the same reciter in the same style
   [DEFAULT]: 'Husary_128kbps', 'mishary-alafasy/r1': 'Alafasy_128kbps', 'muhammad-minshawi/r1': 'Minshawy_Murattal_128kbps',
   'abdulbasit-abdulsamad/r3': 'Abdul_Basit_Murattal_192kbps', 'abdulrahman-sudais/r1': 'Abdurrahmaan_As-Sudais_192kbps',
 };
+const ISTIADHA_FILE = { 'mishary-alafasy/r1': 'audhubillah' };   // everyayah.com names it 001000 for the others
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
 const p3 = n => String(n).padStart(3, '0');
 
@@ -36,6 +38,9 @@ export class Player extends EventTarget {
     super();
     this.ayahCount = ayahCount; this.reciter = null; this.rate = 1;
     this.track = null; this.now = null; this.word = 0; this.reached = 0; this.want = false; this.token = 0;
+    this.openings = true; this.opening = null; this.spans = new Map();   // the isti'adha and the basmalah when a recitation starts
+    this.lead = new Audio(); this.lead.preload = 'auto'; this.lead.preservesPitch = true;
+    this.lead.addEventListener('playing', () => this.emit('state')); this.lead.addEventListener('waiting', () => this.emit('state'));
     this.repeat = null;               // reached = the furthest word recited in this ayah
     // {from: [s, a], to: [s, a], times, left}; times 0 = without end
     const a = this.audio = new Audio(); a.preload = 'auto'; a.preservesPitch = true;
@@ -51,12 +56,59 @@ export class Player extends EventTarget {
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   get playing() { return this.want; }
-  get loading() { return this.want && (this.audio.readyState < 3 || !this.track); }
+  get loading() { return this.want && (!this.track || (this.opening ? this.lead : this.audio).readyState < 3); }
 
   unlock() {   // iPhone only lets sound start inside a tap
     if (this.unlocked) return; this.unlocked = true;
-    this.audio.src = SILENCE; this.audio.play().catch(() => {});
+    for (const el of [this.audio, this.lead]) { el.src = SILENCE; el.play().catch(() => {}); }
   }
+  /** Can this reciter's own voice say the isti'adha? */
+  opens() { const by = this.track?.by ?? this.reciter; return this.openings && (this.track && !this.track.whole ? by in FALLBACK : by in ISTIADHA); }
+  /** What is recited when a recitation starts: [{url, from, to}] in ms, in the voice of the loaded sound. */
+  async openingOf(t, s, a) {
+    const basmalah = s !== 9 && !(s === 1 && a === 1);     // At-Tawbah has none, and in Al-Fatihah it is the first ayah
+    if (!t.whole) {
+      const at = `${AYAH_FILES}${FALLBACK[t.by]}/`, all = { from: 0, to: Infinity };
+      return [{ url: `${at}${ISTIADHA_FILE[t.by] ?? '001000'}.mp3`, ...all }, ...(basmalah ? [{ url: `${at}001001.mp3`, ...all }] : [])];
+    }
+    const src = ISTIADHA[t.code];                          // the surah whose recording begins with it
+    const first = async n => {                             // the first ayah in the recording of surah n
+      const key = `${t.code}/${n}`;
+      if (!this.spans.has(key)) {
+        const base = `recitations/${t.code}/surahs/${n}`, [info, at] = await Promise.all([json(base), json(base + '/ayah-timings')]);
+        const row = at.ayahs.filter(r => r[0] === 1 && r[2] > r[1]).sort((x, y) => x[1] - y[1])[0];
+        const before = at.ayahs.some(r => r[0] > 1 && row && r[1] < row[1]);
+        this.spans.set(key, row && !before ? { url: info.files.original.url, from: row[1], to: row[2] } : null);
+      }
+      return this.spans.get(key);
+    };
+    const one = await first(src);
+    if (!one || one.from < 1500) return [];                // the recording has changed: nothing is there any more
+    if (!basmalah) return [{ ...one, from: 0, to: one.from }];
+    if (src === 1) return [{ ...one, from: 0 }];           // both, as the reciter joined them
+    const two = await first(1);
+    return two ? [{ ...one, from: 0, to: one.from }, two] : [];
+  }
+  /** Recite the opening. Resolves when it is over or cut off. */
+  async recite(parts) {
+    const el = this.lead;
+    for (const p of parts) {
+      if (this.opening !== parts) return;
+      await new Promise(done => {
+        let timer = 0;
+        const off = new AbortController(), on = (type, f) => el.addEventListener(type, f, { signal: off.signal });
+        const end = () => { clearTimeout(timer); clearTimeout(limit); off.abort(); el.pause(); done(); };
+        const watch = () => { clearTimeout(timer); const left = p.to - el.currentTime * 1000; if (left <= 15) end(); else if (left < 1e6 && !el.paused) timer = setTimeout(watch, Math.min(250, left / this.rate)); };
+        const limit = setTimeout(() => { if (el.currentTime * 1000 <= p.from + 50) end(); }, 8000);   // a slow source must not hold up the recitation
+        this.cut = end;
+        on('ended', end); on('error', end); on('playing', watch); on('timeupdate', watch);
+        const go = () => { el.currentTime = p.from / 1000; el.playbackRate = this.rate; el.preservesPitch = true; el.play().catch(end); };
+        if (el.src === p.url && el.readyState >= 1) go(); else { on('loadedmetadata', go); el.src = p.url; el.load(); }
+      });
+    }
+  }
+  /** Stop the opening where it is. */
+  hush() { this.opening = null; this.cut?.(); this.cut = null; }
   /** True when the loaded sound is the one that this ayah needs. */
   fits(s, a) { const t = this.track; return !!t && t.code === this.reciter && t.s === s && (t.whole || t.a === a); }
   /** Use the second source for this reciter for two minutes. */
@@ -80,9 +132,10 @@ export class Player extends EventTarget {
     const intro = a === 0;
     return { code, by, s, a, whole: false, url: `${AYAH_FILES}${folder}/${intro ? '001001' : p3(s) + p3(a)}.mp3`, ayahs: [[a, 0, Infinity]], words: [] };
   }
-  /** Play from an ayah. The basmalah is recited before ayah 1, except in surahs 1 and 9. */
-  async play(s, a, { intro = true } = {}) {
-    this.unlock(); this.want = true;
+  /** Play from an ayah. The basmalah is recited before ayah 1, except in surahs 1 and 9.
+      start: a new recitation, which opens with the isti'adha and the basmalah. */
+  async play(s, a, { intro = true, start = false } = {}) {
+    this.unlock(); this.hush(); this.want = true; this.starting = start;
     const token = ++this.token;
     this.now = [s, a]; this.word = this.reached = 0; this.emit('ayah'); this.emit('state');
     try {
@@ -102,6 +155,21 @@ export class Player extends EventTarget {
       const opening = basmalah ? t.ayahs.find(r => r[0] === 0) ?? [0, 0] : null, row = opening ?? t.ayahs.find(r => r[0] === a) ?? t.ayahs[0];
       el.currentTime = t.whole ? row[1] / 1000 : 0;
       el.playbackRate = this.rate; el.preservesPitch = true;
+      if (start && this.want && this.opens()) {
+        const parts = await this.openingOf(t, s, a).catch(e => { console.warn('no opening', e); return []; });
+        if (token !== this.token || !this.want) return;
+        if (parts.length) {
+          // The opening has the basmalah, so the one before ayah 1 is passed over.
+          const own = t.whole && basmalah && t.ayahs.find(r => r[0] === 1);
+          if (own) el.currentTime = own[1] / 1000;
+          this.opening = parts; this.emit('state'); this.session();
+          await this.recite(parts);
+          if (token !== this.token || !this.want) return;
+          this.opening = null;
+          if (!t.whole && t.a === 0) { this.play(s, 1, { intro: false }); return; }
+        }
+      }
+      this.starting = false;
       if (this.want) await el.play();
       this.session();
     } catch (e) {
@@ -115,22 +183,24 @@ export class Player extends EventTarget {
     if (!this.now || this.failing) return;
     if (!online() || (t && !t.whole)) { this.stop(); this.emit('failed'); return; }
     this.failing = true; this.avoid(this.reciter); this.track = null;
-    const [s, a] = this.now;
-    setTimeout(() => { this.failing = false; if (this.want) this.play(s, a); }, 50);
+    const [s, a] = this.now, start = this.starting;
+    this.hush();
+    setTimeout(() => { this.failing = false; if (this.want) this.play(s, a, { start }); }, 50);
   }
   setReciter(code) {
     this.reciter = code; this.avoided = null; this.by = null; this.told = false;
-    if (this.now && this.want) this.play(...this.now, { intro: false }); else { this.track = null; }
+    if (this.now && this.want) this.play(...this.now, { intro: false, start: this.starting }); else { this.track = null; }
   }
-  setRate(r) { this.rate = r; this.audio.playbackRate = r; }
-  pause() { this.want = false; this.audio.pause(); this.emit('state'); }
+  setRate(r) { this.rate = r; this.audio.playbackRate = this.lead.playbackRate = r; }
+  pause() { this.want = false; this.hush(); this.audio.pause(); this.emit('state'); }
+  /** Go on after a pause. With the opening, from the beginning of the ayah; without it, from the same word. */
   resume() {
     if (!this.now) return;
-    if (!this.track) return this.play(...this.now);
+    if (!this.track || this.opens()) return this.play(...this.now, { start: true });
     this.unlocked = true; this.want = true; this.emit('state');
     this.audio.play().catch(() => { this.want = false; this.emit('state'); });
   }
-  stop() { this.token++; this.want = false; this.audio.pause(); this.now = null; this.word = 0; this.track = null; this.repeat = null; this.emit('ayah'); this.emit('state'); }
+  stop() { this.token++; this.want = false; this.hush(); this.audio.pause(); this.now = null; this.word = 0; this.track = null; this.repeat = null; this.emit('ayah'); this.emit('state'); }
   after([s, a], d) {
     if (d > 0) return a < this.ayahCount(s) ? [s, a + 1] : s < 114 ? [s + 1, 1] : null;
     return a > 1 ? [s, a - 1] : s > 1 ? [s - 1, this.ayahCount(s - 1)] : null;
@@ -152,7 +222,7 @@ export class Player extends EventTarget {
   }
   tick() {
     const t = this.track, el = this.audio;
-    if (!t?.whole || !this.now || t.s !== this.now[0] || el.seeking || !this.want) return;
+    if (this.opening || !t?.whole || !this.now || t.s !== this.now[0] || el.seeking || !this.want) return;
     const ms = el.currentTime * 1000;
     let row = null;
     for (const r of t.ayahs) { if (r[1] <= ms + 20) row = r; else break; }

@@ -14,7 +14,8 @@ const ease = t => t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2;
 const isRight = n => n % 2 === 1;
 const rightOf = n => isRight(n) ? n : n - 1;   // right-hand page of the spread that holds n
 // Picture quality while moving, best first: share of the pixels, and the size of the shadow map.
-const LEVELS = [[1, 4096], [0.7, 2048], [0.45, 1024], [0.28, 1024], [0.16, 512]].map(([pixels, shadow]) => ({ pixels, shadow }));
+const LEVELS = [[1, 4096], [0.7, 2048], [0.45, 1024], [0.7, 1024, true], [0.45, 1024, true], [0.28, 1024, true], [0.16, 512, true]].map(([pixels, shadow, lite = false]) => ({ pixels, shadow, lite }));
+const LITE = LEVELS.findIndex(l => l.lite);
 const GLIDE = { x: 1.5, z: 1.3, zoom: 1.2, pitch: 1, yaw: 1, half: 2 };   // how quickly the cinematic camera follows
 const SLOW = 32, QUICK = 20;                    // milliseconds for one picture at the start test. A resting graphics card is timed slower than it is
 
@@ -133,22 +134,29 @@ export class Book extends EventTarget {
 
   /** Bend a leaf: t = 0 lies on the left, t = 1 lies on the right. */
   pose(leaf, t, liftL = 0, liftR = liftL) {
-    const p = leaf.pos, sf = leaf.front.mesh.geometry.attributes.shade, sb = leaf.back.mesh.geometry.attributes.shade, { left, right } = this.thick;
-    const sin = Math.sin(Math.PI * t), G = this.gutter;
+    const pos = leaf.pos, sf = leaf.front.mesh.geometry.attributes.shade, sb = leaf.back.mesh.geometry.attributes.shade, { left, right } = this.thick;
+    const p = pos.array, f = sf.array, b = sb.array, sin = Math.sin(Math.PI * t), G = this.gutter, flat = t <= 0 || t >= 1, W = COLS + 1;
+    const near = this.near ??= new Float64Array(W), ao = this.ao ??= Float64Array.from({ length: W }, (_, i) => 1 - 0.32 * Math.exp(-i / COLS / 0.02));
+    for (let i = 0; i < W; i++) near[i] = Math.exp(-i / COLS / G);
     for (let j = 0; j <= ROWS; j++) {
-      const tt = clamp(t + 0.09 * sin * (j / ROWS - 0.5), 0, 1), bend = 1.25 * Math.PI * tt * (1 - tt) * 2, lift = mix(liftL, liftR, tt);
+      const z = (j / ROWS - 0.5) * H, row = j * W;
+      if (flat && j) {                                         // every row of a flat page is the same
+        p.copyWithin(row * 3, 0, W * 3); f.copyWithin(row, 0, W); b.copyWithin(row, 0, W);
+        for (let i = 0; i < W; i++) p[(row + i) * 3 + 2] = z;
+        continue;
+      }
+      const tt = clamp(t + 0.09 * sin * (j / ROWS - 0.5), 0, 1), bend = 1.25 * Math.PI * tt * (1 - tt) * 2, lift = mix(liftL, liftR, tt) + FLOOR + 0.002, thick = mix(left, right, tt), slope = mix(left, -right, tt) / G;
       let x = 0, y = 0;
-      for (let i = 0; i <= COLS; i++) {
-        const u = i / COLS, at = j * (COLS + 1) + i, a = Math.PI * tt + bend * (0.5 - u);
+      for (let i = 0; i < W; i++) {
+        const at = row + i, a = Math.PI * tt + bend * (0.5 - i / COLS);
         if (i) { x -= Math.cos(a) / COLS; y += Math.sin(a) / COLS; }
-        p.setXYZ(at, x, y + mix(this.rest(u, left), this.rest(u, right), tt) + lift, (j / ROWS - 0.5) * H);
+        p[at * 3] = x; p[at * 3 + 1] = y + lift + thick * (1 - near[i]); p[at * 3 + 2] = z;
         // Light from the upper left. A flat page is exactly 1, so the paper keeps its colour.
-        const n = a + Math.atan(Math.exp(-u / G) / G * mix(left, -right, tt)) * 0.6;
-        const lit = (Math.sin(n) * -0.33 + Math.cos(n) * 0.944) / 0.944, ao = 1 - 0.32 * Math.exp(-u / 0.02);
-        sf.setX(at, Math.min(1, 0.55 + 0.45 * clamp(lit, 0, 1)) * ao); sb.setX(at, Math.min(1, 0.55 + 0.45 * clamp(-lit, 0, 1)) * ao);
+        const n = a + Math.atan(near[i] * slope) * 0.6, lit = (Math.sin(n) * -0.33 + Math.cos(n) * 0.944) / 0.944;
+        f[at] = Math.min(1, 0.55 + 0.45 * clamp(lit, 0, 1)) * ao[i]; b[at] = Math.min(1, 0.55 + 0.45 * clamp(-lit, 0, 1)) * ao[i];
       }
     }
-    p.needsUpdate = sf.needsUpdate = sb.needsUpdate = true;
+    pos.needsUpdate = sf.needsUpdate = sb.needsUpdate = true;
   }
 
   edges() {
@@ -160,19 +168,19 @@ export class Book extends EventTarget {
     });
   }
   buildBlocks() {
-    for (const { m, side } of this.blocks) {
-      const T = side < 0 ? this.thick.left : this.thick.right, pos = [], uv = [], idx = [];
-      const strip = pts => {
-        const base = pos.length / 3;
-        for (const [x, y, z] of pts) { pos.push(x, y, z, x, FLOOR, z); uv.push(0, (y - FLOOR) * 60, 0, 0); }
-        for (let i = 0; i < pts.length - 1; i++) { const a = base + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-      };
-      const row = z => Array.from({ length: 25 }, (_, i) => { const u = (i / 24) ** 2 * 0.998; return [side * u, this.rest(u, T) - 0.002, z]; });
-      strip(row(H / 2 - 0.002)); strip(row(-H / 2 + 0.002));
-      const y = this.rest(1, T) - 0.002; strip([[side * 0.998, y, -H / 2 + 0.002], [side * 0.998, y, H / 2 - 0.002]]);
-      m.geometry.dispose(); m.geometry = new THREE.BufferGeometry();
-      m.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      m.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); m.geometry.setIndex(idx); m.geometry.computeVertexNormals();
+    for (const b of this.blocks) {
+      const { m, side } = b, T = side < 0 ? this.thick.left : this.thick.right, rows = [H / 2 - 0.002, -H / 2 + 0.002], N = 25;
+      if (!b.pos) {                                          // two long strips and one at the outer edge
+        const idx = [], strip = (base, n) => { for (let i = 0; i < n - 1; i++) { const a = base + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } };
+        strip(0, N); strip(N * 2, N); strip(N * 4, 2);
+        b.pos = new THREE.BufferAttribute(new Float32Array((N * 4 + 4) * 3), 3); b.uv = new THREE.BufferAttribute(new Float32Array((N * 4 + 4) * 2), 2);
+        m.geometry.setAttribute('position', b.pos); m.geometry.setAttribute('uv', b.uv); m.geometry.setIndex(idx);
+      }
+      let at = 0;
+      const put = (x, y, z) => { b.pos.setXYZ(at, x, y, z); b.uv.setXY(at++, 0, (y - FLOOR) * 60); b.pos.setXYZ(at, x, FLOOR, z); b.uv.setXY(at++, 0, 0); };
+      for (const z of rows) for (let i = 0; i < N; i++) { const u = (i / (N - 1)) ** 2 * 0.998; put(side * u, this.rest(u, T) - 0.002, z); }
+      const y = this.rest(1, T) - 0.002; put(side * 0.998, y, -H / 2 + 0.002); put(side * 0.998, y, H / 2 - 0.002);
+      b.pos.needsUpdate = b.uv.needsUpdate = true; m.geometry.computeVertexNormals();
       m.visible = side < 0 || T > 0.0065;
     }
   }
@@ -204,10 +212,12 @@ export class Book extends EventTarget {
     const half = this.goal.half; this.goal.half = this.isSingle ? 0.515 : 1.06; const unit = this.unit; this.goal.half = half;
     const need = unit * this.goal.zoom * this.dpr * 1.2;
     const sizes = [768, 1024, 1280, 1536, ...(this.phone ? [] : [2048, 2560])].filter(v => v <= this.renderer.capabilities.maxTextureSize / ASPECT);
-    const w = sizes.find(v => v >= need) ?? sizes.at(-1);
+    let w = sizes.find(v => v >= need) ?? sizes.at(-1);
+    // A slow device keeps one size: loading all pages again for a closer look would stop everything for seconds.
+    if (this.lite) w = this.phone ? Math.max(Math.min(w, 1536), this.scratch.width > 1536 ? 0 : this.scratch.width) : 1536;
     if (w === this.scratch.width) return false;
     this.scratch.width = w; this.scratch.height = Math.round(w * ASPECT);
-    this.poolSize = w > 2048 ? 6 : this.phone && w > 1280 ? 6 : 8;
+    this.poolSize = w > 2048 || this.lite ? 6 : this.phone && w > 1280 ? 6 : 8;
     // The size of a texture is fixed once it is on the graphics card. Keep the old ones on show until replaced.
     for (const e of this.pool) { e.stale = true; e.old = true; }
     this.epoch = (this.epoch ?? 0) + 1;
@@ -226,29 +236,37 @@ export class Book extends EventTarget {
       if (this.loading && this.missingPage() !== this.loading.n) this.loading.stop.abort();
       return;
     }
-    this.pumping = true;
+    this.pumping = true; let waited = 0;
     try {
       for (;;) {
         if (!this.h) break;
         const n = this.missingPage();
         if (!n) break;
+        // Drawing a page takes time. One that is not on show waits until nothing moves.
+        if (!this.sheets().some(s => s.page === n && s.mesh.visible)) {
+          if (this.moving) { await new Promise(r => setTimeout(r, 80)); if (this.moving && (waited += 80) < 4000) continue; }
+        }
+        waited = 0;
         const epoch = this.epoch, { stop } = this.loading = { n, stop: new AbortController() };
         try {
-          const art = await this.draw(this.scratch, n, stop.signal);
+          const art = await this.draw(this.scratch, n, stop.signal, this.lite ? () => this.breathe(n, stop.signal) : undefined);
           this.loading = null;
           if (epoch !== this.epoch) continue;
           let e = this.pool.find(e => e.page === n);
           if (e?.old) { this.drop(e); e = null; }
           for (const x of [...this.pool]) if (!e && this.pool.length >= this.poolSize && (x.old || this.pool.length > this.poolSize) && !this.wanted().includes(x.page)) this.drop(x);
           if (!e && this.pool.length < this.poolSize) {
-            const t = new THREE.CanvasTexture(this.scratch); t.colorSpace = THREE.SRGBColorSpace;
+            const t = this.lite ? new THREE.DataTexture(null, this.scratch.width, this.scratch.height) : new THREE.CanvasTexture(this.scratch); t.colorSpace = THREE.SRGBColorSpace;
             t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+            if (this.lite) { t.flipY = t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.source.dataReady = false; t.needsUpdate = true; }
             this.pool.push(e = { t });
           }
           if (!e) { const w = this.wanted(); e = this.pool.find(e => !w.includes(e.page)); }
           if (!e) break;
           this.arts.delete(e.page);
-          e.page = n; e.stale = false; e.t.needsUpdate = true; this.renderer.initTexture(e.t); this.skip = 1;
+          if (this.lite) { if (e.page !== n) e.page = 0; await this.send(e.t, n); } else { e.t.needsUpdate = true; this.renderer.initTexture(e.t); }
+          e.page = n; e.stale = epoch !== this.epoch; this.skip = 1;
+          if (e.stale) continue;
           this.arts.set(n, art);
           this.refresh();
           this.dispatchEvent(new CustomEvent('drawn', { detail: n }));
@@ -262,6 +280,24 @@ export class Book extends EventTarget {
       }
     } finally { this.pumping = false; }
   }
+  /** Wait for the next picture. Returns until when there is time to work: longer for a page that is awaited while nothing moves. */
+  async breathe(n, signal) {
+    await new Promise(r => { const t = setTimeout(r, 100); requestAnimationFrame(() => { clearTimeout(t); setTimeout(r); }); });
+    signal?.throwIfAborted();
+    return performance.now() + (this.moving ? 5 : 14);
+  }
+  /** Load the drawn page into the graphics card in strips. All at once stops a slow device for a second. */
+  async send(t, n) {
+    const { width: W, height } = this.scratch, c = this.scratch.getContext('2d'), rows = 96;
+    this.renderer.initTexture(t); t.generateMipmaps = false;
+    for (let y = 0, until = 0; y < height; y += rows) {
+      if (performance.now() > until) until = await this.breathe(n);
+      const h = Math.min(rows, height - y), strip = new THREE.DataTexture(c.getImageData(0, y, W, h).data, W, h);
+      if (y + h >= height) t.generateMipmaps = true;
+      this.renderer.copyTextureToTexture(strip, t, null, new THREE.Vector2(0, height - y - h));
+    }
+  }
+  get moving() { return !!this.turn || this.run > 1; }
   drop(e) { e.t.dispose(); this.pool.splice(this.pool.indexOf(e), 1); this.arts.delete(e.page); }
   setSlot(slot, n) {
     slot.page = n >= 1 && n <= PAGES ? n : 0;
@@ -319,7 +355,7 @@ export class Book extends EventTarget {
     if (this.closed) { this.page = n; this.open(animate); return; }
     if (n === this.page) return;
     if (!animate || !this.turn3d) { this.commit(n); return; }
-    this.begin(n, Math.abs(rightOf(n) - rightOf(this.page)) > 6 ? this.leaves.length - 1 : 1); this.turn.auto = 1;
+    this.begin(n, Math.abs(rightOf(n) - rightOf(this.page)) > 6 ? this.running - 1 : 1); this.turn.auto = 1;
   }
   open(animate = true) {
     if (!this.closed || this.turn) return;
@@ -334,9 +370,10 @@ export class Book extends EventTarget {
     if (!this.turn3d) { this.closed = true; this.commit(this.page); this.dispatchEvent(new CustomEvent('closed')); return; }
     this.cover('close'); this.turn.p = this.turn.from = 1; this.turn.auto = -1; this.applyTurn();
   }
+  get running() { return this.lite ? 3 : this.leaves.length; }      // leaves that run together
   /** Opening swings the cover and lets leaves run to the page. Closing is the same, backwards. */
   cover(kind) {
-    const r = rightOf(this.page), N = this.leaves.length;
+    const r = rightOf(this.page), N = this.running;
     this.turn = { kind, n: this.page, dir: 1, p: 0, from: 0, auto: 0, N, time: kind === 'open' ? 2.3 : 1.5 };
     this.lean = { yaw: 0, pitch: 0 }; this.orbit = { yaw: 0, pitch: 0 };
     this.dress(0, r, r + 1, 0); this.closed = kind === 'close'; this.aim(); this.closed = kind === 'open';
@@ -369,7 +406,9 @@ export class Book extends EventTarget {
       const covering = T.kind !== 'flip';
       let read, open = 1;
       if (covering) { open = ease(clamp(p / 0.52, 0, 1)); read = this.readPart(T.n) * smooth((p - 0.38) / 0.62); } else read = mix(T.r0, T.r1, smooth(p));
-      this.body(read, open);
+      // One leaf hardly changes the two stacks, so they are only rebuilt when it shows.
+      const heavy = covering || T.read === undefined || Math.abs(read - T.read) > 0.004;
+      if (heavy) { this.body(read, open); T.read = read; }
       let shadeL = 0, shadeR = 0, tipL = 0, tipR = 0, landed = false;
       for (let i = 0; i < N; i++) {
         const q = covering ? clamp((p - 0.3 - i * 0.32 / N) / (0.7 - 0.32 * (N - 1) / N), 0, 1) : N === 1 ? p : clamp(p * (1 + (N - 1) * 0.2) - i * 0.2, 0, 1);
@@ -381,7 +420,7 @@ export class Book extends EventTarget {
         if (x < 0.25 && amt * clamp(1 - x * 4, 0, 1) > shadeL) { shadeL = amt * clamp(1 - x * 4, 0, 1); tipL = Math.max(0, -x); }
         if (x > -0.25 && amt * clamp(1 + x * 4, 0, 1) > shadeR) { shadeR = amt * clamp(1 + x * 4, 0, 1); tipR = Math.max(0, x); }
       }
-      this.pose(this.flat[0], 0); this.pose(this.flat[1], 1);
+      if (heavy) { this.pose(this.flat[0], 0); this.pose(this.flat[1], 1); }
       left.u.uTip.value.set(tipL, shadeL); right.u.uTip.value.set(tipR, shadeR);
       if (covering) { right.mesh.visible = landed && open > 0.99; this.blocks[1].m.visible = right.mesh.visible; const on = p > 0.03; left.mesh.visible = on; for (const l of this.leaves) l.front.mesh.visible = l.back.mesh.visible = on; }
       this.shadows = true;
@@ -406,8 +445,9 @@ export class Book extends EventTarget {
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
-    const dpr = this.dpr = Math.min(devicePixelRatio, this.phone ? 3 : 2, Math.sqrt((this.phone ? 4.2e6 : 8e6) / (w * h)));
-    this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false); this.low = false; this.skip = 2;
+    // Some TV browsers show a wider page scaled down: more pixels than the screen has would be wasted.
+    const dpr = this.dpr = Math.min(devicePixelRatio * Math.min(1, visualViewport?.scale || 1), this.phone ? 3 : 2, Math.sqrt((this.phone ? 4.2e6 : 8e6) / (w * h)));
+    this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false); this.low = false; this.skip = 2; this.small?.dispose(); this.small = null;
     this.w = w; this.h = h; this.camera.aspect = w / h;
     const was = this.isSingle; this.isSingle = w / h < 1;
     this.tall = !this.isSingle && h < 520;          // short landscape screens fit the width and scroll
@@ -439,7 +479,7 @@ export class Book extends EventTarget {
     this.aim(); this.invalidate(); if (this.fitTextures()) this.pump();
   }
   film() {
-    const g = this.goal, T = this.turn, s = (this.reel ?? 0), still = this.calm || this.level > 2;   // a slow device rests between words, and is sharp then
+    const g = this.goal, T = this.turn, s = (this.reel ?? 0), still = this.calm || this.level > LITE + 1;   // a slow device rests between words, and is sharp then
     g.half = this.isSingle ? 0.515 : 1.06;
     g.pitch = still ? 0.2 : 0.4 + 0.07 * Math.sin(s / 7); g.yaw = still ? 0 : 0.1 * Math.sin(s / 11);
     if (T) { g.zoom = 1; g.z = 0; if (T.x0 === undefined) g.x = this.restX(this.page); return; }
@@ -520,20 +560,24 @@ export class Book extends EventTarget {
     if (gap > 3000 || document.hidden) return;
     const g = this.gaps ??= []; g.push(gap);
     if (g.length < 24 && !(g.length >= 3 && g.reduce((a, b) => a + b) > 700)) return;
-    const usual = g.sort((a, b) => a - b)[g.length >> 1]; this.gaps = [];
+    g.sort((a, b) => a - b); const most = g.slice(0, Math.max(1, Math.floor(g.length * 0.85))), usual = most.reduce((a, b) => a + b) / most.length; this.gaps = [];   // without the odd long one
     if (this.level === 0) this.before = usual;
-    if (usual < 25) {                                   // 40 pictures a second or more
+    if (usual < 21.5) {                                 // close to 50 pictures a second or more
       this.slowOnce = false;
       // Smooth for a while: the device may only have been busy, so try a better picture. A level that lagged twice is left alone.
       this.smooth = usual < 19 ? (this.smooth ?? 0) + 1 : 0;
-      if (this.level > (this.floor ?? 0) && this.smooth >= 8) { this.raised = this.level - 1; this.setLevel(this.raised); }
+      if (this.level > Math.max(this.floor ?? 0, this.lite ? LITE : 0) && this.smooth >= 8) { this.raised = this.level - 1; this.setLevel(this.raised); }
       return;
     }
     if (this.raised === this.level) this.floor = this.level + 1;
-    if (usual < 60 && !this.slowOnce) { this.slowOnce = true; return; }   // a little slow: only when it lasts
+    if ((usual < 60 || !this.lite) && !this.slowOnce) { this.slowOnce = true; return; }   // a little slow: only when it lasts
     this.slowOnce = false;
-    if (this.level < LEVELS.length - 1) this.setLevel(Math.min(LEVELS.length - 1, this.level + (usual > 150 ? 4 : usual > 60 ? 2 : 1)));
-    else if (this.before && usual > this.before * 0.85) { this.setLevel(0); this.fixed = true; }   // lowering did not help, so keep the best
+    // The simple light is only for devices that stay slow with half the pixels. One that is not limited by its pixels, such as
+    // a phone that saves its battery, keeps the best picture.
+    const half = this.level === LITE - 1, stuck = this.before && usual > this.before * 0.85;
+    if (half && !stuck && usual < 34) return;
+    if (this.level < LEVELS.length - 1 && !(half && stuck)) this.setLevel(Math.min(this.level < LITE - 1 ? LITE - 1 : LEVELS.length - 1, this.level + (usual > 60 ? 2 : 1)));
+    else if (stuck) { this.setLevel(0); this.fixed = true; }   // lowering did not help, so keep the best
   }
   /**
    * Finds the right quality behind the loading screen, before anything is seen: draws the mushaf and times the graphics
@@ -544,7 +588,7 @@ export class Book extends EventTarget {
     if (!this.w) return;
     const r = this.renderer, gl = r.getContext(), pixel = new Uint8Array(4);
     const time = () => {
-      const t = performance.now(); r.shadowMap.needsUpdate = true; r.render(this.scene, this.camera);
+      const t = performance.now(); r.shadowMap.needsUpdate = true; this.paint();
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);      // waits until the picture is really finished
       return performance.now() - t;
     };
@@ -552,25 +596,84 @@ export class Book extends EventTarget {
     this.testing = true;
     try {
       this.placeCamera(); time(); await step(0.4);                      // the first one also prepares the graphics card
-      const end = performance.now() + 2500;
+      const end = performance.now() + 4000;
       for (;;) {
         let ms = Infinity;
         for (let i = 0; i < 5 && ms > SLOW && !(i > 1 && ms > SLOW * 3); i++) { await rest(); ms = Math.min(ms, time()); }
         if (ms <= SLOW || this.level === LEVELS.length - 1) break;
-        const want = LEVELS[this.level].pixels * QUICK / ms, next = LEVELS.findIndex(l => l.pixels <= want);
-        this.setLevel(Math.max(this.level + 1, next < 0 ? LEVELS.length - 1 : next));
+        if (!this.lite) {                                               // a strong device can be busy at the start: ask again
+          for (let i = 0; i < 4 && ms > SLOW; i++) { await new Promise(done => setTimeout(done, 120)); time(); ms = Math.min(ms, time()); }
+          if (ms <= SLOW) break;
+        }
+        const want = LEVELS[this.level].pixels * QUICK / ms, next = LEVELS.findIndex((l, i) => i > this.level && (l.pixels <= want || l.lite && !this.lite));
+        this.setLevel(next < 0 ? LEVELS.length - 1 : LEVELS[next].lite && this.level < LITE - 1 && ms < 120 ? LITE - 1 : next);
         if (this.level === LEVELS.length - 1 || performance.now() > end) break;
         time(); await step(0.4 + 0.5 * this.level / LEVELS.length);
       }
+      // Draw everything once, also what is hidden now: the first time is slow, and would show as a pause when the mushaf opens.
+      const hidden = []; this.scene.traverse(o => { if (o.isMesh && !o.visible) { hidden.push(o); o.visible = true; } });
+      try { time(); } finally { for (const o of hidden) o.visible = false; }
     } finally { this.testing = false; this.gaps = []; this.skip = 4; this.invalidate(); }
   }
   setLevel(n) {
     this.level = n; this.gaps = []; this.skip = 2; this.smooth = 0;
     const { shadow } = this.key; this.shadowSize ??= shadow.mapSize.x;
     shadow.mapSize.setScalar(Math.min(this.shadowSize, LEVELS[n].shadow)); shadow.map?.dispose(); shadow.map = null; this.shadows = true;
-    this.resolution(n > 0);
+    const { lite } = LEVELS[n], was = this.lite;
+    this.lite = lite; this.setLite(lite); document.documentElement.classList.toggle('lite', lite);
+    if (!!was !== lite) {
+      // On a slow device the processor draws the pages: its graphics card would need a second for the letters of one page.
+      this.scratch = document.createElement('canvas'); this.scratch.width = this.scratch.height = 1; this.scratch.getContext('2d', { willReadFrequently: lite });
+      if (this.fitTextures()) this.pump();
+    }
+    this.small?.dispose(); this.small = null; this.low = n > 0;
   }
-  resolution(low) { this.low = low; this.renderer.setPixelRatio(this.dpr * (low ? Math.sqrt(LEVELS[this.level].pixels) : 1)); }
+  /** An image for this share of the canvas's pixels, with finished colours exactly as on the canvas. */
+  image(share, samples) {
+    const t = new THREE.WebGLRenderTarget(...[this.canvas.width, this.canvas.height].map(v => Math.max(1, Math.round(v * Math.sqrt(share)))), { samples });
+    t.isXRRenderTarget = true; this.renderer.initRenderTarget(t); t.texture.colorSpace = THREE.SRGBColorSpace;   // only now, so that it is a plain image
+    return t;
+  }
+  /**
+   * A strong device that was only busy for a while must get its best picture back. While the page rests, the full light is
+   * timed out of sight, a few times at growing intervals, and the best level it can carry returns.
+   */
+  retest(now) {
+    if (!this.level || this.fixed || this.cinema || now - this.moved < 2500 || now < (this.nextTry ??= now + 4000) || (this.tries ??= 0) >= 5 || this.pumping || document.hidden) return;
+    this.nextTry = now + 10000 * 3 ** this.tries++;
+    const r = this.renderer, { pixels } = LEVELS[LITE - 1], lite = this.lite, t = this.image(pixels, 4), pixel = new Uint8Array(4); let ms = Infinity;
+    this.setLite(false);
+    try {
+      for (let i = 0; i < 6 && ms > QUICK * pixels && !(i > 1 && ms > SLOW * 2); i++) {
+        const from = performance.now(); r.shadowMap.needsUpdate = true;
+        r.setRenderTarget(t); r.render(this.scene, this.camera); r.readRenderTargetPixels(t, 0, 0, 1, 1, pixel); ms = Math.min(ms, performance.now() - from);
+      }
+    } finally { r.setRenderTarget(null); t.dispose(); this.setLite(!!lite); this.shadows = true; }
+    const best = LEVELS.findIndex(l => l.pixels <= pixels * QUICK / ms);
+    if (ms > SLOW * 2 && this.tries > 1) this.tries = 5;                // clearly slow, twice: leave it in peace
+    if (ms > QUICK || best >= this.level) return;
+    this.floor = 0; this.before = this.raised = undefined; this.setLevel(best); this.low = false; this.invalidate();
+  }
+  /**
+   * Draws the picture. A lowered one is drawn into a smaller image and stretched over the canvas: giving the canvas itself
+   * another size stops a slow device for up to half a second.
+   */
+  paint() {
+    const r = this.renderer;
+    if (!this.low) { r.render(this.scene, this.camera); return; }
+    if (!this.small) {
+      this.small = this.image(LEVELS[this.level].pixels, this.lite ? 0 : 4);
+      this.stretch ??= (() => {
+        const m = new THREE.ShaderMaterial({ uniforms: { map: { value: null } }, depthTest: false, depthWrite: false, toneMapped: false,
+          vertexShader: 'varying vec2 v; void main() { v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+          fragmentShader: 'uniform sampler2D map; varying vec2 v; void main() { gl_FragColor = vec4(texture2D(map, v).rgb, 1.0); }' });
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), scene = new THREE.Scene(); mesh.frustumCulled = false; scene.add(mesh);
+        return { m, scene, camera: new THREE.Camera() };
+      })();
+    }
+    r.setRenderTarget(this.small); r.render(this.scene, this.camera); r.setRenderTarget(null);
+    this.stretch.m.uniforms.map.value = this.small.texture; r.render(this.stretch.scene, this.stretch.camera);
+  }
 
   frame(now) {
     const gap = now - this.last, dt = Math.min(this.level ? 0.25 : 0.05, gap / 1000); this.last = now;
@@ -598,16 +701,16 @@ export class Book extends EventTarget {
       this.run++; this.moved = now;
       if (this.run > 1) {                                // several pictures in a row: something is moving
         if (!this.fixed) this.measure(gap);
-        if (this.level && !this.low) this.resolution(true);
+        if (this.level) this.low = true;
       }
     } else {
       this.run = 0;
-      if (!this.low || now - this.moved < 150) return;
-      this.resolution(false);                            // at rest: one picture at full resolution
+      if (!this.low || now - this.moved < (this.lite ? 300 : 150)) { this.retest(now); return; }
+      this.low = false;                            // at rest: one picture at full resolution
     }
     this.dirty = false; this.placeCamera();
     if (this.shadows && (this.level < 2 || !this.low || this.run % 3 === 0)) { this.renderer.shadowMap.needsUpdate = true; this.shadows = false; }
-    this.renderer.render(this.scene, this.camera);
+    this.paint();
   }
 
   // ---------- touch and mouse ----------

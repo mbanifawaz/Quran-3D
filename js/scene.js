@@ -74,12 +74,13 @@ export function buildScene(scene, renderer, H, phone) {
   const room = new THREE.Scene(); room.background = new THREE.Color(0x0b1512);
   const panel = (color, power, w, h, x, y, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); room.add(m); };
   panel(0xffdca0, 9, 4, 2.4, -4, 5, -4); panel(0xffc070, 5, 1.6, 4, 6, 2.5, -2); panel(0x9fd8c8, 2, 5, 2, 1, 5, 6); panel(0xffe8c0, 4, 1, 5, -6, 3, 3);
-  const relight = () => { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(room, 0.03).texture; pm.dispose(); };   // again after a lost graphics context
+  let spare = null; scene.environment = new THREE.Texture();
+  const relight = () => { const pm = new THREE.PMREMGenerator(renderer); const t = pm.fromScene(room, 0.03).texture; pm.dispose(); if (scene.environment) scene.environment = t; else spare = t; };   // again after a lost graphics context
   relight(); scene.environmentIntensity = 0.75;
   const key = new THREE.DirectionalLight(0xffe6bd, 2.5); key.position.set(-2.6, 5, -2.4); key.castShadow = true;
   key.shadow.mapSize.setScalar(phone ? 1024 : 2048); Object.assign(key.shadow.camera, { left: -3.6, right: 3.6, top: 3.6, bottom: -3.6, near: 1, far: 13 });
   key.shadow.radius = 4; key.shadow.bias = -0.0006; key.shadow.normalBias = 0.012; scene.add(key);
-  scene.add(new THREE.HemisphereLight(0xdff2e6, 0x1c1208, 0.35));
+  const sky = new THREE.HemisphereLight(0xdff2e6, 0x1c1208, 0.35); scene.add(sky);
 
   const add = (parent, geo, mat, x, y, z, cast = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; m.receiveShadow = true; parent.add(m); return m; };
 
@@ -111,7 +112,7 @@ export function buildScene(scene, renderer, H, phone) {
     add(l, new THREE.CylinderGeometry(0.17, 0.2, 0.05, 8), brass, 0, 0.025, 0); add(l, new THREE.CylinderGeometry(0.06, 0.18, 0.14, 8), brass, 0, 0.52, 0); add(l, new THREE.TorusGeometry(0.045, 0.01, 8, 20), brass, 0, 0.64, 0);
     for (let i = 0; i < 8; i++) { const a = (i + 0.5) * Math.PI / 4; add(l, new THREE.CylinderGeometry(0.008, 0.008, 0.4, 6), brass, Math.cos(a) * 0.155, 0.25, Math.sin(a) * 0.155, false); }
     const flame = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.38, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0xffb65c, transparent: true, opacity: 0.6, side: THREE.DoubleSide })); flame.position.y = 0.25; l.add(flame);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); halo.scale.setScalar(1.5); halo.position.y = 0.28; l.add(halo);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, fog: false, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); halo.scale.setScalar(1.5); halo.position.y = 0.28; l.add(halo);
     const p = new THREE.PointLight(0xffa850, 1.6, 4, 1.8); p.position.set(0, 0.4, 0.1); l.add(p);
   }
 
@@ -135,5 +136,28 @@ export function buildScene(scene, renderer, H, phone) {
     for (let j = 0; j < 2; j++) for (let i = 0; i <= 14; i++) { const s = i / 14; p.setXYZ(j * 15 + i, 0.001 + bulge * Math.sin(Math.PI * s) ** 0.7, 0.002 + (h - 0.004) * s, (j - 0.5) * CH); }
     p.needsUpdate = true; spineGeo.computeVertexNormals();
   }
-  return { setCover, relight, key, lining: lining.material };
+  /**
+   * Simple light for slow graphics cards: no reflections, relief or lamp light, which cost far more there than the pixels do.
+   * The pages have their own material and stay as they are.
+   */
+  let lite = false;
+  function setLite(on) {
+    if (lite === on) return; lite = on;
+    if (on) { spare = scene.environment; scene.environment = null; } else scene.environment = spare;
+    sky.intensity = on ? 1.7 : 0.35;
+    const simple = m => {
+      if (!m.isMeshStandardMaterial) return m;
+      if (!m.simple) {
+        m.simple = new THREE.MeshLambertMaterial({ map: m.map, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity, side: m.side });
+        m.simple.color = m.color; m.simple.full = m;          // one colour object, so a new theme reaches both
+      }
+      return m.simple;
+    };
+    const swap = m => on ? simple(m) : m.full ?? m;
+    scene.traverse(o => {
+      if (o.isPointLight) o.visible = !on;
+      if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
+    });
+  }
+  return { setCover, setLite, relight, key, lining: lining.material };
 }

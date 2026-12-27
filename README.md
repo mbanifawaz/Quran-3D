@@ -32,6 +32,16 @@ Update the bundled mushaf: `node tools/sync-quran.mjs`, then `node tools/stamp.m
 Audio is streamed: complete recitations are far too large for this repository. MP3Quran allows copying its material
 ([its statement](https://www.mp3quran.net/eng/privacy)); EveryAyah publishes no terms on its home page.
 
+### Opening of a recitation
+
+When a recitation starts, or goes on after a pause, the reciter's own voice says the isti'adha and the basmalah. After a
+pause the ayah starts again from its beginning. Between ayahs, on a repeat and when the reciter is changed nothing is added;
+going on into the next surah has the basmalah only. At-Tawbah has the isti'adha without the basmalah, at its start and in its
+middle. The switch is in Settings.
+
+The sound is the beginning of the same reciter's recording of Al-Fatihah (or At-Tawbah) at the source. `js/istiadha.js` lists the
+reciters whose recording was checked to have it; the others start as before. No voice is ever borrowed from another reciter.
+
 The connection button in the top bar switches the app offline for testing; controls that need internet are hidden while offline.
 
 The last page and the bookmarks are kept on the device, so the address stays clean. A link ending in `#p=255` opens that page once.
@@ -54,9 +64,13 @@ The closed mushaf shows the credits in a scrolling frame; hovering or holding it
 
 ## Quality and speed
 
-Every device starts at its best quality. Behind the loading screen the app times the graphics card and, only if it is slow, draws
-moving pictures with fewer pixels (`LEVELS` in `js/book.js`). While reading it keeps watching: lower when movement lags, higher again when it is smooth.
-A still page is always drawn at full resolution.
+Every device starts at its best quality, and a strong one stays there. Behind the loading screen the app times the graphics card and,
+only if it is slow, steps down `LEVELS` in `js/book.js`: first fewer pixels while moving, then also a simple light on everything around
+the pages (`setLite` in `js/scene.js`). While reading it keeps watching: lower when movement lags, higher again when it is smooth.
+A page at rest is always drawn at full resolution.
+
+With the simple light, meant for TVs and other slow devices, the pages are drawn by the processor in small slices and loaded in strips,
+and they keep one size. Pages that are not on show are only prepared while nothing moves, on every device.
 
 ## Updates
 
@@ -78,7 +92,7 @@ The only religious words written in the app itself are the shahada and the title
 ## Code
 
 `js/book.js` pages, turning, camera, touch · `js/scene.js` cover, lectern, light · `js/page-art.js` draws a page ·
-`js/net.js` online/offline switch · `js/quran.js` all Quran data · `js/player.js` recitation · `js/main.js` interface · `js/i18n.js` words and credits · `sw.js` offline
+`js/net.js` online/offline switch · `js/quran.js` all Quran data · `js/player.js` recitation · `js/istiadha.js` reciters who say the isti'adha · `js/main.js` interface · `js/i18n.js` words and credits · `sw.js` offline
 
 ## Licence
 

@@ -61,12 +61,12 @@ function applyTheme() {
 function setTheme(name) { if (name !== 'night') store.set('dayTheme', name); theme = name; store.set('theme', name); applyTheme(); legend(); book.setTheme(THEMES[name]); }
 
 // ---------- page ----------
-async function draw(canvas, n, signal) {
+async function draw(canvas, n, signal, pause) {
   const page = await quran.loadPage(n, { letters: !!scheme, signal });
   try {
     const [s, a] = firstAyah(n);
     // The page labels are always Arabic, as in the printed mushaf.
-    return drawPage(canvas, page, THEMES[theme], { surah: 'سورة ' + surah(s).arabic, juz: 'الجزء ' + arNum(quran.atlas.juzOf(s, a)), page: arNum(n) }, scheme);
+    return await drawPage(canvas, page, THEMES[theme], { surah: 'سورة ' + surah(s).arabic, juz: 'الجزء ' + arNum(quran.atlas.juzOf(s, a)), page: arNum(n) }, scheme, pause);
   } finally { page.free(); }
 }
 let dwell, asked = null;   // asked: the ayah a surah or juz was opened at, which can start in the middle of a page
@@ -328,7 +328,7 @@ function renderReciters() {
   })));
   $('rlist').querySelector('.on')?.scrollIntoView({ block: 'center' });
 }
-function playFrom(a) { following = true; select(null); player.play(...a); }
+function playFrom(a) { following = true; select(null); player.play(...a, { start: true }); }
 function playPause() {
   if (noSound()) { toast(t('needNet')); return; }
   if (player.playing) player.pause();
@@ -367,7 +367,7 @@ function startCinema() {
   if (book.cinema) return;
   const from = selected ?? player.now ?? here();
   following = true; select(null);
-  if (!(player.playing && player.now)) { if (player.now && String(player.now) === String(from) && !book.closed) player.resume(); else player.play(...from); }
+  if (!(player.playing && player.now)) { if (player.now && String(player.now) === String(from) && !book.closed) player.resume(); else player.play(...from, { start: true }); }
   book.setCinema(true); document.body.classList.add('cinema'); $('cineStop').hidden = false; $('cineStop').focus();
   if (book.closed) book.open();
   onAyah();
@@ -391,7 +391,7 @@ function driftCinema() {
   if (part >= 0 && part <= 1 && (tr.whole || tr.a === player.now[1])) book.reveal(player.now, 0, part);
 }
 
-function startRepeat(from, to, times) { following = true; select(null); player.setRepeat(from, to, times); player.play(...from); }
+function startRepeat(from, to, times) { following = true; select(null); player.setRepeat(from, to, times); player.play(...from, { start: true }); }
 
 let wake;
 async function keepAwake() {
@@ -570,6 +570,7 @@ function wire() {
   $('sTurn').checked = store.get('turn3d'); $('sTurn').onchange = e => { store.set('turn3d', e.target.checked); book.turn3d = e.target.checked; };
   $('sTajweed').onchange = e => setTajweed(e.target.checked);
   $('sAwake').checked = store.get('keepAwake'); $('sAwake').onchange = e => { store.set('keepAwake', e.target.checked); keepAwake(); };
+  $('sOpen').checked = store.get('openings'); $('sOpen').onchange = e => { store.set('openings', e.target.checked); player.openings = e.target.checked; };
   $('sSpeed').value = store.get('speed'); $('sSpeed').onchange = e => { store.set('speed', +e.target.value); player.setRate(+e.target.value); };
   $('sSleep').onchange = e => setSleep(+e.target.value);
   $('sGoal').value = store.get('goal'); $('sGoal').onchange = e => { store.set('goal', +e.target.value); goalText(); };
@@ -627,7 +628,7 @@ async function start() {
   loaded(0.15); let ready = 0; const step = () => loaded(++ready === 1 ? 0.3 : 0.45);
   await Promise.all([quran.init().then(step), Promise.race([fonts, new Promise(r => setTimeout(r, 5000))]).then(step)]);
   player = new Player({ ayahCount: n => surah(n).ayahCount });
-  player.reciter = store.get('reciter'); player.setRate(store.get('speed'));
+  player.reciter = store.get('reciter'); player.setRate(store.get('speed')); player.openings = store.get('openings');
   player.label = ([s, a]) => ({ title: refText(s, a), artist: $('reciterName').textContent });
   const page = linkedPage() || store.get('page');
   book = new Book($('book'), { page, draw, theme: THEMES[theme], turn3d: store.get('turn3d') && !reduced.matches, view3d: store.get('view3d'), closed: store.get('startClosed') && !reopened() });
@@ -667,5 +668,5 @@ async function start() {
 start().catch(e => {
   console.error(e);
   const again = el('button', 'wide', t('retry')); again.onclick = () => location.reload();
-  $('load').hidden = true; $('splashText').textContent = t(/webgl/i.test(e?.message) ? 'noWebgl' : 'startError'); $('splashText').after(again);
+  $('load').hidden = true; $('splashText').className = ''; $('splashText').textContent = t(/webgl/i.test(e?.message) ? 'noWebgl' : 'startError'); $('splashText').after(again);
 });

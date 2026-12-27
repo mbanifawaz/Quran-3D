@@ -14,7 +14,8 @@ export const THEMES = {
   night: { dark: true, room: '#070d0b', light: 0.5, field: '#11251f', paper: '#1b1e1d', ink: '#e4ddcc', gold: '#8c7440', label: '#a99a77', mark: '#c9a95c', edge: '#2b2f2d', hiMul: '#ffffff', hiAdd: '#1d3029', woMul: '#ffffff', woAdd: '#3a5a48' },
 };
 
-export function drawPage(canvas, page, theme, labels, scheme) {
+/** With `pause`, which says how long to work at a time and waits for the next picture, the drawing is spread out so that nothing stutters. */
+export async function drawPage(canvas, page, theme, labels, scheme, pause) {
   const W = canvas.width, H = canvas.height, c = canvas.getContext('2d');
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.fillStyle = theme.paper; c.fillRect(0, 0, W, H);
@@ -42,11 +43,13 @@ export function drawPage(canvas, page, theme, labels, scheme) {
     if (theme.dark) for (const k of scheme.classes) page.styleTajweed(scheme, { classIndex: k.index, color: lift(k.rgba) }); else page.styleTajweed(scheme);
   }
   page.tick(performance.now() + 1e5);
+  await pause?.();
   const paths = page.buildPaths(), colors = page.colors();
   const list = page.layoutDrawList(-1000, L.contentH + 1000), at = page.layoutPlacements();
   if (page.page > 2) for (const b of page.surahHeaders()) banner(c, theme, W, ox + k * (L.offsetX + b.x0 * L.scale), oy + k * (L.offsetY + b.y0 * L.scale), k * L.scale * (b.x1 - b.x0), k * L.scale * (b.y1 - b.y0), k * L.scale * (b.titleX1 - b.titleX0));
-  let cur = -1, fill = -1;
+  let cur = -1, fill = -1, until = await pause?.();
   for (let i = 0; i < list.length; i += 2) {
+    if (until && performance.now() > until) until = await pause();
     const p = list[i], g = list[i + 1];
     if (g !== cur) {
       const s = k * L.scale;
