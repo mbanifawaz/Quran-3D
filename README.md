@@ -19,9 +19,9 @@ All paths are relative, so any repository name works. `id` in `manifest.webmanif
 
 | What | Source | Where it lives |
 |---|---|---|
-| Pages, text, surah and juz index | [quran.ws](https://quran.ws/) release of the King Fahd Complex mushaf (1441 AH), CC BY 4.0 | `quran/`, unmodified, SHA-256 checked |
+| Pages, text, surah and juz index | [quran.ws](https://quran.ws/) release of the King Fahd Complex mushaf (1441 AH), CC BY 4.0. The Complex allows free use in websites and software | `quran/`: page files unmodified, `index.json` joined from the release's words by software; all SHA-256 checked |
 | Newer page releases | cdn.quran.ws, checked at start; used only if its checks pass | browser cache |
-| Tajweed colours | cdn.quran.ws | fetched when turned on |
+| Tajweed colours | cdn.quran.ws, SHA-256 checked | fetched when turned on; shown lighter in night mode |
 | Recitation and timings | [mp3quran.net](https://mp3quran.net/), then [everyayah.com](https://everyayah.com/) | streamed, never stored in this repository |
 | Tafsir al-Muyassar and the translations (78 in 58 languages) | [QuranEnc.com](https://quranenc.com/), unmodified; title and version shown with each translation | fetched, then kept on the device; saved whole by the download button in Settings |
 | three.js (MIT), quran.ws engine (MIT), fonts (OFL) | | `vendor/` |
@@ -60,6 +60,8 @@ translations are human explanations of the meanings, not the Quran itself, and t
 ## Rule: source data is never changed
 
 Quran pages, tafsir and translations are shown exactly as their publisher issued them. If a text looks wrong, report it to the publisher; do not edit it here.
+
+The only religious words written in the app itself are the shahada and the title on the closed mushaf, the basmalah on the loading screen, and page labels such as «سورة» and «الجزء».
 
 ## Code
 

@@ -4,6 +4,7 @@ import { request } from './net.js';
 import { QvpEngine, wasmUrl } from '../vendor/quran-engine/index.js';
 
 const CDN = 'https://cdn.quran.ws/';
+const PAGE_CACHE = 'quran3d-pages', CDN_CACHE = 'quran3d-cdn';
 const LOCAL = new URL('../quran/', import.meta.url).href;
 export const PAGES = 604;
 
@@ -22,17 +23,29 @@ async function bytesOf(url, hash, options) {
   if (hash && globalThis.crypto?.subtle && await sha256(b) !== hash) throw new Error('digest mismatch: ' + url);
   return b;
 }
-const local = name => bytesOf(`${LOCAL}${name}?v=${release.version}`, release.files[name]);
+/** A bundled file. A damaged copy in the offline cache is thrown away and fetched once more. */
+async function local(name, signal) {
+  const url = `${LOCAL}${name}?v=${release.version}`, hash = release.files[name];
+  try { return await bytesOf(url, hash, { signal }); } catch (e) {
+    const cache = signal?.aborted ? null : await globalThis.caches?.open(PAGE_CACHE).catch(() => null);
+    if (!await cache?.delete(url)) throw e;
+    return bytesOf(url, hash, { signal, cache: 'reload' });
+  }
+}
 
 let cdnPause = 0;   // after a failure, pages are drawn without this source for a minute
 /** Fetch from the CDN once, keep the verified bytes in our own cache. */
-async function cdnBytes(url, hash) {
-  if (hash === null) throw new Error('no digest published: ' + url);
-  const cache = await globalThis.caches?.open('quran3d-cdn').catch(() => null);
+async function cdnBytes(url, hash, signal) {
+  if (!hash) throw new Error('no digest published: ' + url);
+  const cache = await globalThis.caches?.open(CDN_CACHE).catch(() => null);
   const hit = await cache?.match(url);
-  if (hit) return new Uint8Array(await hit.arrayBuffer());
+  if (hit) {
+    const b = new Uint8Array(await hit.arrayBuffer());
+    if (!globalThis.crypto?.subtle || await sha256(b) === hash) return b;
+    await cache.delete(url);   // damaged
+  }
   if (Date.now() < cdnPause) throw new Error('page source not answering: ' + url);
-  const b = await bytesOf(url, hash, { wait: 8000 }).catch(e => { cdnPause = Date.now() + 60000; throw e; });
+  const b = await bytesOf(url, hash, { wait: 8000, signal }).catch(e => { if (!signal?.aborted) cdnPause = Date.now() + 60000; throw e; });
   await cache?.put(url, new Response(b)).catch(() => {});
   return b;
 }
@@ -52,28 +65,38 @@ const newer = (a, b) => {
 /** Look for a newer official release. Returns its version, or null when the bundled copy is current. */
 export async function checkForUpdate() {
   const { version } = await request(CDN + 'qvp/latest.json', { cache: 'no-store', wait: 8000 }).then(r => r.json());
-  if (!/^v\d+\.\d+\.\d+$/.test(version) || !newer(version, release.version)) return null;
+  if (!/^v\d+\.\d+\.\d+$/.test(version)) return null;
   const base = `${CDN}qvp/${version}/`;
+  prune(u => u.includes('/qvp/') && !u.startsWith(base) && !u.startsWith(release.source));
+  if (!newer(version, release.version)) return null;
   const m = await request(base + 'manifest.json').then(r => r.json());
   if (m.release.format_version !== 1 || m.release.pages !== PAGES) return null;
   remote = { version, base, files: m.release.files };
   return version;
 }
+/** Forget saved files of releases that are no longer used. */
+async function prune(old) {
+  const cache = await globalThis.caches?.open(CDN_CACHE).catch(() => null);
+  for (const k of await cache?.keys() ?? []) if (old(k.url)) await cache.delete(k);
+}
 export const dataVersion = () => (remote ?? release).version;
 
 /** Load one printed page. The caller frees it. Never returns a page that fails its checks. */
-export async function loadPage(n, { letters = false } = {}) {
+export async function loadPage(n, { letters = false, signal } = {}) {
   const name = pad(n) + '.qvp';
   let from = remote, page = null;
   if (remote) {
-    try { page = checked(await cdnBytes(remote.base + name, remote.files[name] ?? null), n); } catch (e) { console.warn('using the bundled page', n, e); from = null; }
+    try { page = checked(await cdnBytes(remote.base + name, remote.files[name], signal), n); } catch (e) { signal?.throwIfAborted(); console.warn('using the bundled page', n, e); from = null; }
   }
-  page ??= checked(await local('pages/' + name), n);
+  page ??= checked(await local('pages/' + name, signal), n);
   if (letters) {
     try {
-      const base = from?.base ?? release.source;
-      page.attachLetters(await cdnBytes(`${base}${pad(n)}.qvl`));
-    } catch (e) { console.warn('no letter layer', n, e); }
+      const base = from?.base ?? release.source, hash = from ? from.files[`${pad(n)}.qvl`] : release.letters[n - 1];
+      if (!page.attachLetters(await cdnBytes(`${base}${pad(n)}.qvl`, hash, signal))) throw new Error('the engine refused it');
+    } catch (e) {
+      if (signal?.aborted) { page.free(); throw e; }
+      console.warn('no letter layer', n, e);
+    }
   }
   return page;
 }
@@ -85,13 +108,23 @@ function checked(bytes, n) {
   return page;
 }
 
+const TAJWEED = 'dar-al-maarifa.qtd';
 /** The printed tajweed colours of Dar al-Maarifa. Needs the network the first time. */
 export function tajweed() {
   return tajweedPromise ??= (async () => {
-    const { version, manifest } = await request(CDN + 'tajweed/latest.json', { wait: 8000 }).then(r => r.json())
-      .catch(() => ({ version: 'v0.3.0', manifest: CDN + 'tajweed/v0.3.0/manifest.json' }));
-    if (!manifest.startsWith(CDN)) throw new Error('unexpected tajweed host');
-    return engine.loadTajweed(await cdnBytes(`${CDN}tajweed/${version}/dar-al-maarifa.qtd`));
+    cdnPause = 0;   // the reader asked for it: try at once
+    try {
+      const { version } = await request(CDN + 'tajweed/latest.json', { wait: 8000 }).then(r => r.json());
+      if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error('unexpected tajweed version');
+      const base = `${CDN}tajweed/${version}/`, { files } = await request(base + 'manifest.json', { wait: 8000 }).then(r => r.json());
+      const scheme = engine.loadTajweed(await cdnBytes(base + TAJWEED, files.find(f => f.name === TAJWEED)?.sha256));
+      prune(u => u.endsWith('.qtd') && !u.startsWith(base));
+      return scheme;
+    } catch (e) {   // offline, or the source has changed: the saved copy
+      const cache = await globalThis.caches?.open(CDN_CACHE).catch(() => null), key = (await cache?.keys() ?? []).find(k => k.url.endsWith('/' + TAJWEED));
+      if (!key) throw e;
+      try { return engine.loadTajweed(new Uint8Array(await (await cache.match(key)).arrayBuffer())); } catch { await cache.delete(key); throw e; }
+    }
   })().catch(e => { tajweedPromise = null; throw e; });
 }
 
@@ -104,6 +137,19 @@ export function index() {
   }).catch(e => { indexPromise = null; throw e; });
 }
 const fromArabicDigits = s => s.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+
+// Surah names are written in many ways: al-Baqarah, Yaseen, "سورة الكهف". These keys are only compared, never shown.
+const nameKeys = s => {
+  const latin = x => x.replace(/[^a-z]/g, '').replace(/ee/g, 'i').replace(/oo/g, 'u').replace(/ou/g, 'u').replace(/(.)\1+/g, '$1').replace(/h$/, '');
+  const q = s.toLowerCase().trim().replace(/^(surat|surah|sura|soorah)\s+/, '');
+  return [latin(q), latin(q.replace(/^a[a-z]{1,2}[-\s'’]+/, '')), latin(q.replace(/^al/, ''))].filter(k => k.length > 1);
+};
+function findSurahs(query) {
+  const q = query.replace(/^سور[ةه]\s+/, ''), found = atlas.searchSurahs(q), keys = nameKeys(q);
+  const near = keys.length ? atlas.surahs().filter(s => { const [name] = nameKeys(s.latin); return keys.some(k => name.startsWith(k)); }) : [];
+  const exact = near.filter(s => keys.includes(nameKeys(s.latin)[0]));
+  return [...new Map([...exact, ...found, ...near].map(s => [s.number, s])).values()].slice(0, 8);
+}
 
 /** Find a page number, "4:101", a surah name, or words of the text. */
 export async function search(query, limit = 60) {
@@ -121,8 +167,9 @@ export async function search(query, limit = 60) {
     if (+q >= 1 && +q <= 114) out.push({ kind: 'surah', surah: +q, page: atlas.pageOfSurah(+q) });
     return out;
   }
-  for (const s of atlas.searchSurahs(q).slice(0, 8)) out.push({ kind: 'surah', surah: s.number, page: s.page });
-  const { ayahs } = await index();
+  for (const s of findSurahs(q)) out.push({ kind: 'surah', surah: s.number, page: s.page });
+  let ayahs;
+  try { ({ ayahs } = await index()); } catch (e) { console.warn('no search index', e); out.failed = true; return out; }
   const strict = engine.normalize(q);
   if (strict.length < 2) return out;
   let hits = ayahs.filter(r => r[4].includes(strict));
@@ -135,23 +182,29 @@ export async function search(query, limit = 60) {
   return out;
 }
 
-/** Put every bundled page in the offline cache (through the service worker). */
-export async function downloadAll(onProgress, signal) {
-  let done = 0, next = 1;
-  const worker = async () => {
-    while (next <= PAGES) {
-      signal?.throwIfAborted();
-      await local(`pages/${pad(next++)}.qvp`);
-      onProgress(++done / PAGES);
+/** Put every bundled page in the offline cache (the service worker reads it from there). */
+export async function downloadAll(progress) {
+  const cache = await caches.open(PAGE_CACHE);
+  await each(PAGES, 6, async n => {
+    const name = `pages/${pad(n)}.qvp`, url = `${LOCAL}${name}?v=${release.version}`, bytes = await local(name);
+    if (!await cache.match(url)) await cache.put(url, new Response(bytes));   // no worker in charge yet, or it had no room
+  }, progress);
+}
+/** Run job(1..count), a few at a time. The first failure stops the rest, and nothing is reported after it. */
+async function each(count, atOnce, job, progress) {
+  let next = 1, done = 0, failed = false;
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    while (!failed && next <= count) {
+      try { await job(next++); } catch (e) { failed = true; throw e; }
+      if (!failed) progress(++done / count);
     }
-  };
-  await Promise.all(Array.from({ length: 6 }, worker));
+  }));
 }
 
 /** What is really saved on this device. */
 export async function saved() {
   const keys = async name => await caches.has(name) ? (await (await caches.open(name)).keys()).map(r => r.url) : [];
-  const [files, cdn] = await Promise.all([keys('quran3d-pages'), keys('quran3d-cdn')]);
+  const [files, cdn] = await Promise.all([keys(PAGE_CACHE), keys(CDN_CACHE)]);
   const here = files.filter(u => u.endsWith('?v=' + release.version));
   return {
     index: ['atlas.qva', 'index.json'].every(f => here.some(u => u.includes('/' + f))),
@@ -175,7 +228,7 @@ export function translations(lang) {
     const url = `${ENC}translations/list?localization=${lang}`, cache = await texts();
     const read = async r => { const l = (await r.json()).translations.filter(x => x?.key && x.title); if (!l.length) throw new Error('no translations in the list'); return l; };
     try {
-      const r = await request(url);
+      const r = await request(url, { wait: await cache?.match(url) ? 4000 : 20000 });
       if (!r.ok) throw new Error(r.status + ' ' + url);
       const copy = r.clone(), list = await read(r);
       await cache?.put(url, copy).catch(() => {});
@@ -187,6 +240,19 @@ export function translations(lang) {
     }
   })().catch(e => { delete lists[lang]; throw e; });
 }
+/** The current version number of one text, as QuranEnc publishes it. Null when it cannot be known. */
+const versions = {};
+export function versionOf(key) {
+  return versions[key] ??= (async () => {
+    const url = `${ENC}translations/updates?key=${key}`, cache = await texts(), old = await cache?.match(url);
+    const read = async r => { const { version } = await r.json(); if (!/^\d+(\.\d+)*$/.test(version)) throw new Error('no version for ' + key); return String(version); };
+    try {
+      const r = await request(url, { wait: old ? 4000 : 8000 }), copy = r.clone(), version = await read(r);
+      await cache?.put(url, copy).catch(() => {});
+      return version;
+    } catch { delete versions[key]; return old ? read(old).catch(() => null) : null; }
+  })();
+}
 /**
  * One surah of a tafsir or translation: {rows: [[text, footnotes], ...] by ayah, version}. The text is kept as it was sent.
  * A saved copy of the current version is used first. When QuranEnc gives no version, the network is asked first.
@@ -195,16 +261,16 @@ export function translations(lang) {
 export async function suraText(key, version, s) {
   const cache = await texts(), url = suraUrl(key, version, s), hit = version && await cache?.match(url);
   if (hit) return { rows: await hit.json(), version };
+  const old = (await cache?.keys() ?? []).find(k => k.url.startsWith(url.split('?')[0] + '?'));
   try {
-    const r = await request(url.split('?')[0]);
+    const r = await request(url.split('?')[0], { wait: old ? 4000 : 20000 });
     if (!r.ok) throw new Error(r.status + ' ' + url);
     const { result } = await r.json();
-    if (result.length !== atlas.surah(s).ayahCount || !result.every((x, i) => +x.sura === s && +x.aya === i + 1 && x.translation)) throw new Error('surah text check failed: ' + url);
+    if (result.length !== atlas.surah(s).ayahCount || !result.every((x, i) => +x.sura === s && +x.aya === i + 1 && typeof x.translation === 'string')) throw new Error('surah text check failed: ' + url);
     const rows = result.map(x => [x.translation, x.footnotes ?? '']);
     await cache?.put(url, new Response(JSON.stringify(rows))).catch(() => {});
     return { rows, version };
   } catch (e) {
-    const old = (await cache?.keys() ?? []).find(k => k.url.startsWith(url.split('?')[0] + '?'));
     if (!old) throw e;
     return { rows: await (await cache.match(old)).json(), version: new URL(old.url).searchParams.get('v') };
   }
@@ -216,8 +282,7 @@ export async function savedText(key, version) {
   return new Set(mine.map(u => u.split('?')[0])).size;
 }
 export async function saveText(key, version, progress) {
-  let next = 1, done = 0;
-  await Promise.all(Array.from({ length: 4 }, async () => { while (next <= 114) { await suraText(key, version, next++); progress(++done / 114); } }));
+  await each(114, 4, s => suraText(key, version, s), progress);
   if (await savedText(key, version) !== 114) throw new Error('not every surah was saved');
   const cache = await texts();   // older versions of the same text are replaced
   for (const k of await cache.keys()) if (k.url.includes(`/${key}/`) && !k.url.endsWith('?v=' + (version ?? ''))) await cache.delete(k);

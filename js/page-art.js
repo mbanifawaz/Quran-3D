@@ -5,7 +5,8 @@ export const ASPECT = 1.56;              // page height / width
 const TEXT_W = 0.86, TOP = 0.0925;       // text column width, and its top, in page widths
 const css = c => `rgba(${c >>> 24},${c >>> 16 & 255},${c >>> 8 & 255},${(c & 255) / 255})`;
 
-const lift = c => '#' + [c >>> 24, c >>> 16 & 255, c >>> 8 & 255].map(v => Math.round(v + (255 - v) * 0.42).toString(16).padStart(2, '0')).join('');
+/** A tajweed colour (0xRRGGBBAA) made lighter for dark paper. */
+export const lift = c => '#' + [c >>> 24, c >>> 16 & 255, c >>> 8 & 255].map(v => Math.round(v + (255 - v) * 0.42).toString(16).padStart(2, '0')).join('');
 
 export const THEMES = {
   light: { room: '#0d2a23', light: 1.05, field: '#17493c', paper: '#fcf7ea', ink: '#1c1a17', gold: '#a8843a', label: '#6d5a33', mark: '#8a6a22', edge: '#e6dcc2', hiMul: '#f8ecc8', hiAdd: '#000000', woMul: '#efd083', woAdd: '#000000' },

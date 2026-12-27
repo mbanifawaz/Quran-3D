@@ -15,7 +15,8 @@ fs.watch(root, { recursive: true }, (_, f) => {
 });
 http.createServer((req, res) => {
   // Also served under /Quran-3D/, the path GitHub Pages uses, so subpath mistakes show up locally.
-  const url = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/Quran-3D(?=\/)/, '');
+  let url;
+  try { url = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/Quran-3D(?=\/)/, ''); } catch { res.writeHead(400).end(); return; }
   if (url === '/__live') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
     res.write(':\n\n');

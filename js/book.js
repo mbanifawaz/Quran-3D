@@ -214,18 +214,22 @@ export class Book extends EventTarget {
     if (this.queued) list.push(this.queued);
     return [...new Set(list)].filter(n => n >= 1 && n <= PAGES).slice(0, this.poolSize);
   }
+  missingPage() { return this.wanted().find(n => !this.failed.has(n) && !this.pool.some(e => e.page === n && !e.stale)); }
   async pump() {
-    if (this.pumping) return;
+    if (this.pumping) {   // a slow page that is no longer the first one needed must not hold up the others
+      if (this.loading && this.missingPage() !== this.loading.n) this.loading.stop.abort();
+      return;
+    }
     this.pumping = true;
     try {
       for (;;) {
-        const wanted = this.wanted();
         if (!this.h) break;
-        const n = wanted.find(n => !this.failed.has(n) && !this.pool.some(e => e.page === n && !e.stale));
+        const n = this.missingPage();
         if (!n) break;
-        const epoch = this.epoch;
+        const epoch = this.epoch, { stop } = this.loading = { n, stop: new AbortController() };
         try {
-          const art = await this.draw(this.scratch, n);
+          const art = await this.draw(this.scratch, n, stop.signal);
+          this.loading = null;
           if (epoch !== this.epoch) continue;
           let e = this.pool.find(e => e.page === n);
           if (e?.old) { this.drop(e); e = null; }
@@ -243,6 +247,8 @@ export class Book extends EventTarget {
           this.refresh();
           this.dispatchEvent(new CustomEvent('drawn', { detail: n }));
         } catch (err) {
+          this.loading = null;
+          if (stop.signal.aborted) continue;
           console.error('page', n, err); this.failed.add(n);
           this.dispatchEvent(new CustomEvent('pageerror', { detail: n }));
         }
@@ -289,8 +295,6 @@ export class Book extends EventTarget {
   }
   restX(n) { return this.isSingle ? (isRight(n) ? 0.5 : -0.5) : 0; }
 
-  next() { return this.step(1); }
-  prev() { return this.step(-1); }
   target(dir) {
     const n = this.isSingle ? this.page + dir : rightOf(this.page) + 2 * dir;
     return clamp(n, 1, PAGES);
@@ -574,12 +578,12 @@ export class Book extends EventTarget {
     const b = this.canvas.getBoundingClientRect();
     const p = new THREE.Vector2((cx - b.left) / b.width * 2 - 1, 1 - (cy - b.top) / b.height * 2);
     const ray = new THREE.Raycaster(); ray.setFromCamera(p, this.camera);
-    let word = null, page = 0;
+    let word = null;
     for (const s of [this.slots.left, this.slots.right]) {
       const hit = ray.intersectObject(s.mesh)[0], art = this.arts.get(s.page);
-      if (hit) { page = s.page; if (art) word = wordAt(art, hit.uv.x, 1 - hit.uv.y); break; }
+      if (hit) { if (art) word = wordAt(art, hit.uv.x, 1 - hit.uv.y); break; }
     }
-    this.dispatchEvent(new CustomEvent('tap', { detail: { page, word, side: cx < b.left + b.width / 2 ? 'left' : 'right' } }));
+    this.dispatchEvent(new CustomEvent('tap', { detail: { word } }));
   }
   /** When the page is larger than the screen, bring a word or an ayah into view. */
   reveal([s, a], word = 0) {
@@ -596,11 +600,16 @@ export class Book extends EventTarget {
   }
   /** Lowest point of an ayah on the screen, 0..1 from the top, so a bar can stay off it. */
   ayahBottom([s, a]) {
+    // Measured where the camera is going, not where it is on the way.
+    const now = this.view; if (!now) return 0;
+    this.view = { ...this.goal }; this.placeCamera(); this.camera.updateMatrixWorld();
+    let low = 0;
     for (const slot of [this.slots.left, this.slots.right]) {
       const art = this.arts.get(slot.page), b = art && boxes(art, w => w.s === s && w.a === a);
-      if (b?.length) { const v = new THREE.Vector3(slot.back ? 0.5 : -0.5, 0.06, (Math.max(...b.map(r => r[3])) - 0.5) * H).project(this.camera); return (1 - v.y) / 2; }
+      if (b?.length) { const v = new THREE.Vector3(slot.back ? 0.5 : -0.5, 0.06, (Math.max(...b.map(r => r[3])) - 0.5) * H).project(this.camera); low = (1 - v.y) / 2; break; }
     }
-    return 0;
+    this.view = now; this.placeCamera(); this.camera.updateMatrixWorld();
+    return low;
   }
   visiblePages() { const r = rightOf(this.page); return this.isSingle ? [this.page] : [r, r + 1]; }
 }

@@ -61,18 +61,21 @@ must(words === 77432, `77432 words (got ${words})`);
 must(names.surahs.length === 114 && names.surahs.every(s => rows.filter(r => r[0] === s.surah).length === s.ayah_count), 'ayah count of every surah');
 must(rows.every((r, i) => i === 0 || (r[0] === rows[i - 1][0] ? r[1] === rows[i - 1][1] + 1 : r[0] === rows[i - 1][0] + 1 && r[1] === 1)), 'ayahs in order');
 must(atlas.pages.length === 604, '604 pages in the atlas');
+must(pages.every(p => /^[0-9a-f]{64}$/.test(hashes[`${p}.qvl`])), 'digest of every letter layer');
 
 keep.set('index.json', Buffer.from(JSON.stringify({ version, surahs: names.surahs, ayahs: rows })));
-keep.set('release.json', Buffer.from(JSON.stringify({ version, source: `${CDN}${version}/`, taken: new Date().toISOString().slice(0, 10), files: Object.fromEntries([...keep].map(([k, v]) => [k, sha(v)])) }, null, 1)));
+keep.set('release.json', Buffer.from(JSON.stringify({ version, source: `${CDN}${version}/`, taken: new Date().toISOString().slice(0, 10), files: Object.fromEntries([...keep].map(([k, v]) => [k, sha(v)])), letters: pages.map(p => hashes[`${p}.qvl`]) }, null, 1)));
 
 fs.rmSync(out, { recursive: true, force: true });
 for (const [k, v] of keep) { const f = path.join(out, k); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, v); }
 fs.writeFileSync(path.join(out, 'NOTICE.md'), `# Quran data
 
 Mushaf page data ${version} by Quran.ws, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Source: ${CDN}${version}/ Modified: no
-(\`index.json\` and \`release.json\` are generated from the release's own files by \`tools/sync-quran.mjs\`).
+for the page files, the atlas and the surah name font. \`index.json\` (the text of each ayah, joined from the release's word files) and
+\`release.json\` (digests) are built from the release by \`tools/sync-quran.mjs\`, with no wording changed.
 
-The page artwork is the Madinah mushaf (Hafs, 1441 AH) of the King Fahd Glorious Qur'an Printing Complex and keeps
-the Complex's own terms, which prohibit printing mushafs in Saudi Arabia outside the Complex and importing them there for sale.
+The page artwork is the Madinah mushaf (Hafs, 1441 AH) of the King Fahd Glorious Qur'an Printing Complex, and the
+text comes from the Complex too. Its terms (reproduced in \`vendor/quran-engine/LICENSE\`) allow free use, including in websites and
+software, and prohibit printing mushafs in Saudi Arabia outside the Complex and importing them there for sale.
 `);
 console.log('OK', version, rows.length, 'ayahs', words, 'words', Math.round([...keep.values()].reduce((n, b) => n + b.length, 0) / 1e6) + ' MB');

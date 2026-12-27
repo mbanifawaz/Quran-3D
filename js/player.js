@@ -57,18 +57,23 @@ export class Player extends EventTarget {
     if (this.unlocked) return; this.unlocked = true;
     this.audio.src = SILENCE; this.audio.play().catch(() => {});
   }
+  /** True when the loaded sound is the one that this ayah needs. */
+  fits(s, a) { const t = this.track; return !!t && t.code === this.reciter && t.s === s && (t.whole || t.a === a); }
+  /** Use the second source for this reciter for two minutes. */
+  avoid(code) { this.avoided = { code, until: Date.now() + 120000 }; }
   async load(s, a) {
     const code = this.reciter;
-    if (this.track?.code === code && this.track.s === s && (this.track.whole || this.track.a === a)) return this.track;
+    if (this.fits(s, a)) return this.track;
     if (!online()) throw new Error('offline');
-    if (this.brokenSource !== code) {
+    if (this.avoided?.code !== code || Date.now() > this.avoided.until) {
       try {
         const base = `recitations/${code}/surahs/${s}`;
         const [info, ayahs, words] = await Promise.all([json(base), json(base + '/ayah-timings'), json(base + '/word-timings').catch(() => ({ words: [] }))]);
-        const at = ayahs.ayahs.filter(r => r[2] > r[1]);
-        if (at.filter(r => r[0] > 0).length !== this.ayahCount(s)) throw new Error('timings do not cover the surah');
+        // Some reciters repeat an ayah, and it is then listed again.
+        const at = ayahs.ayahs.filter(r => r[2] > r[1]).sort((x, y) => x[1] - y[1]);
+        if (new Set(at.map(r => r[0]).filter(a => a > 0)).size !== this.ayahCount(s)) throw new Error('timings do not cover the surah');
         return { code, by: code, s, whole: true, url: info.files.original.url, ayahs: at, words: words.words };
-      } catch (e) { console.warn('recitation source failed, using everyayah.com', e); this.brokenSource = code; setTimeout(() => { this.brokenSource = null; }, 120000); }
+      } catch (e) { console.warn('recitation source failed, using everyayah.com', e); this.avoid(code); }
     }
     const by = code in FALLBACK ? code : DEFAULT, folder = FALLBACK[by];
     this.emit('fallback', { sameReciter: by === code });
@@ -82,17 +87,19 @@ export class Player extends EventTarget {
     this.now = [s, a]; this.word = this.reached = 0; this.emit('ayah'); this.emit('state');
     try {
       const basmalah = intro && a === 1 && s !== 1 && s !== 9;
+      if (!this.fits(s, basmalah ? 0 : a)) { this.track = null; this.audio.pause(); }   // the old sound must not go on under the new ayah
       const t = await this.load(s, basmalah ? 0 : a);
       if (token !== this.token) return;
       const fresh = t !== this.track;
-      this.track = t; this.emit('state');
+      this.track = t; this.by = t.by; this.emit('state');
       const el = this.audio;
       if (fresh || el.src === SILENCE) {
         el.src = t.url; el.load();
         await new Promise((ok, no) => { if (el.readyState >= 1) return ok(); el.addEventListener('loadedmetadata', ok, { once: true }); el.addEventListener('error', no, { once: true }); });
         if (token !== this.token) return;
       }
-      const row = (a === 1 && intro && t.ayahs.find(r => r[0] === 0)) || t.ayahs.find(r => r[0] === a) || t.ayahs[0];
+      // The basmalah has its own row. Where it has none, it is part of what comes before ayah 1.
+      const opening = basmalah ? t.ayahs.find(r => r[0] === 0) ?? [0, 0] : null, row = opening ?? t.ayahs.find(r => r[0] === a) ?? t.ayahs[0];
       el.currentTime = t.whole ? row[1] / 1000 : 0;
       el.playbackRate = this.rate; el.preservesPitch = true;
       if (this.want) await el.play();
@@ -107,12 +114,12 @@ export class Player extends EventTarget {
     const t = this.track;
     if (!this.now || this.failing) return;
     if (!online() || (t && !t.whole)) { this.stop(); this.emit('failed'); return; }
-    this.failing = true; this.brokenSource = this.reciter; this.track = null;
+    this.failing = true; this.avoid(this.reciter); this.track = null;
     const [s, a] = this.now;
     setTimeout(() => { this.failing = false; if (this.want) this.play(s, a); }, 50);
   }
   setReciter(code) {
-    this.reciter = code; this.brokenSource = null; this.told = false;
+    this.reciter = code; this.avoided = null; this.by = null; this.told = false;
     if (this.now && this.want) this.play(...this.now, { intro: false }); else { this.track = null; }
   }
   setRate(r) { this.rate = r; this.audio.playbackRate = r; }
@@ -150,7 +157,7 @@ export class Player extends EventTarget {
     let row = null;
     for (const r of t.ayahs) { if (r[1] <= ms + 20) row = r; else break; }
     if (!row) return;
-    const cur = this.now[1], end = t.ayahs.find(r => r[0] === cur);
+    const cur = this.now[1], end = t.ayahs.findLast(r => r[0] === cur);
     // Close the ayah when its own sound is over, so a repeat does not leak into the next one.
     if (this.repeat && end && ms >= end[2] - 30 && row[0] >= cur && this.turnBack([t.s, cur])) return;
     const a = Math.max(1, row[0]);

@@ -12,8 +12,9 @@ export async function setOff(on) {
   await cacheCall(c => on ? c.open(SWITCH) : c.delete(SWITCH));
 }
 /** fetch(), except that nothing leaves the device while the switch is on, and a silent server is given up on. */
-export async function request(url, { wait = 20000, ...options } = {}) {
-  if (!off) return fetch(url, { signal: AbortSignal.timeout(wait), ...options });
+export async function request(url, { wait = 20000, signal, ...options } = {}) {
+  const limit = AbortSignal.timeout(wait);
+  if (!off) return fetch(url, { ...options, signal: signal && AbortSignal.any ? AbortSignal.any([signal, limit]) : limit });
   const hit = await cacheCall(c => c.match(url));
   if (hit) return hit;
   throw new TypeError('offline switch is on: ' + url);
