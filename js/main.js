@@ -493,7 +493,7 @@ function wire() {
   $('sGoal').value = store.get('goal'); $('sGoal').onchange = e => { store.set('goal', +e.target.value); goalText(); };
   $('zIn').onclick = () => book.setZoom(book.goal.zoom * 1.3); $('zOut').onclick = () => book.setZoom(book.goal.zoom / 1.3);
   $('offline').onclick = downloadMushaf;
-  $('openBook').onclick = () => book.open(); $('coverIndex').onclick = () => openIndex(false); $('closeBook').onclick = () => { $('dSettings').close(); book.close(); };
+  $('openBook').onclick = () => book.open(); $('coverIndex').onclick = () => openIndex(false); $('closeTop').onclick = () => book.close(); $('closeBook').onclick = () => { $('dSettings').close(); book.close(); };
   $('view3d').onclick = () => { book.setView3d(!book.view3d); store.set('view3d', book.view3d); $('view3d').setAttribute('aria-pressed', book.view3d); };
   $('sClosed').checked = store.get('startClosed'); $('sClosed').onchange = e => store.set('startClosed', e.target.checked);
   $('net').onclick = switchNet; addEventListener('online', netState); addEventListener('offline', netState); netState();
