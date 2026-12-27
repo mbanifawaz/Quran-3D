@@ -67,3 +67,11 @@ The only religious words written in the app itself are the shahada and the title
 
 `js/book.js` pages, turning, camera, touch · `js/scene.js` cover, lectern, light · `js/page-art.js` draws a page ·
 `js/net.js` online/offline switch · `js/quran.js` all Quran data · `js/player.js` recitation · `js/main.js` interface · `js/i18n.js` words and credits · `sw.js` offline
+
+## Licence
+
+The app's own code is under the [MIT licence](LICENSE). That licence does not cover material from others, which keeps its own terms:
+
+- `quran/`: Quran pages, surah names and other data, see [quran/NOTICE.md](quran/NOTICE.md)
+- `vendor/`: three.js, the quran.ws engine and fonts, each with its licence beside it
+- recitations, tafsir and translations loaded from MP3Quran, EveryAyah and QuranEnc
