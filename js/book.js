@@ -1,0 +1,606 @@
+// The 3D book. A mushaf opens from the right: odd pages are on the right, even pages on the left,
+// and going forward swings the left leaf over to the right.
+import * as THREE from '../vendor/three.module.js';
+import { ASPECT, wordAt, boxes, covers } from './page-art.js';
+import { buildScene, BOARD } from './scene.js';
+
+const PAGES = 604, H = ASPECT, THICK = 0.13;
+const COLS = 48, ROWS = 14, MAX_BOXES = 16, MAX_COVERS = 72;
+const FLOOR = BOARD;                           // top of the back cover board
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const ease = t => t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2;
+const isRight = n => n % 2 === 1;
+const rightOf = n => isRight(n) ? n : n - 1;   // right-hand page of the spread that holds n
+
+export class Book extends EventTarget {
+  /** draw(canvas, pageNumber) → Promise<art>, the boxes of the words of that page. */
+  constructor(canvas, { page, draw, theme, turn3d, view3d, closed }) {
+    super();
+    this.canvas = canvas; this.draw = draw; this.page = page; this.turn3d = turn3d;
+    this.arts = new Map(); this.pool = []; this.failed = new Set();
+    this.marks = { ayah: null, word: null, cover: null };
+    this.view3d = view3d; this.closed = closed; this.orbit = { pitch: 0, yaw: 0 }; this.lean = { pitch: 0, yaw: 0 };
+    this.goal = { x: 0, z: 0, zoom: 1, pitch: 0, yaw: 0, half: 1 }; this.view = null;
+    this.insets = { top: 0, bottom: 0 };
+    this.turn = null; this.dirty = true;
+
+    const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = false;
+    this.phone = matchMedia('(pointer: coarse)').matches;
+    this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.scene = new THREE.Scene(); this.scene.fog = new THREE.Fog(0, 5, 12); this.scene.background = new THREE.Color();
+    this.camera = new THREE.PerspectiveCamera(28, 1, 0.5, 30);
+    Object.assign(this, buildScene(this.scene, r, H, this.phone));
+
+    this.scratch = document.createElement('canvas');
+    this.scratch.width = this.scratch.height = 1;
+    this.edges();
+    const flat = [this.leaf(), this.leaf()];
+    this.slots = { left: flat[0].front, right: flat[1].back }; flat[0].back.mesh.visible = flat[1].front.mesh.visible = false; this.flat = flat;
+    this.leaves = Array.from({ length: this.phone ? 4 : 6 }, () => this.leaf());
+    this.setTheme(theme);
+    this.settle();
+
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    canvas.addEventListener('webglcontextrestored', () => { this.relight(); this.shadows = true; this.redraw(); });
+    canvas.addEventListener('webglcontextlost', e => e.preventDefault());
+    this.input();
+    this.last = 0; this.awake = performance.now();
+    for (const type of ['pointermove', 'pointerdown', 'keydown', 'focus']) addEventListener(type, () => { this.awake = performance.now(); }, { passive: true });
+    this.addEventListener('closed', () => { this.awake = performance.now(); });
+    r.setAnimationLoop(t => this.frame(t));
+  }
+
+  // ---------- geometry ----------
+  sheets() { return [this.slots.left, this.slots.right, ...this.leaves.flatMap(l => [l.front, l.back])]; }
+  /** One sheet of paper: two faces that share their points. */
+  leaf() {
+    const pos = new THREE.BufferAttribute(new Float32Array((COLS + 1) * (ROWS + 1) * 3), 3);
+    return { pos, front: this.sheet(false, pos), back: this.sheet(true, pos) };
+  }
+  sheet(back, pos) {
+    const g = new THREE.BufferGeometry(), n = (COLS + 1) * (ROWS + 1);
+    const uv = new Float32Array(n * 2), idx = [];
+    for (let j = 0; j <= ROWS; j++) for (let i = 0; i <= COLS; i++) {
+      const at = j * (COLS + 1) + i, u = i / COLS;
+      uv[at * 2] = back ? u : 1 - u; uv[at * 2 + 1] = 1 - j / ROWS;
+      if (i < COLS && j < ROWS) {
+        const b = at + 1, c = at + COLS + 1, d = c + 1;
+        if (back) idx.push(at, c, b, b, c, d); else idx.push(at, b, c, b, d, c);
+      }
+    }
+    g.setAttribute('position', pos);
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('shade', new THREE.BufferAttribute(new Float32Array(n), 1));
+    g.setIndex(idx);
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 4);   // it moves; never cull it or miss a tap
+    const u = {
+      uHi: { value: Array.from({ length: MAX_BOXES }, () => new THREE.Vector4()) }, uHiN: { value: 0 },
+      uCov: { value: Array.from({ length: MAX_COVERS }, () => new THREE.Vector4()) }, uCovN: { value: 0 },
+      uWord: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uHiMul: { value: new THREE.Color() }, uHiAdd: { value: new THREE.Color() }, uWoMul: { value: new THREE.Color() }, uWoAdd: { value: new THREE.Color() },
+      uPaper: { value: new THREE.Color() }, uTip: { value: new THREE.Vector2(0, 0) },
+    };
+    const m = new THREE.MeshBasicMaterial({ map: this.blankTexture(), toneMapped: false, fog: false });
+    m.onBeforeCompile = s => {
+      Object.assign(s.uniforms, u);
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float shade; varying float vShade; varying vec2 vP;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvShade = shade; vP = vec2(uv.x, 1.0 - uv.y);');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+        varying float vShade; varying vec2 vP;
+        uniform vec4 uHi[${MAX_BOXES}]; uniform int uHiN; uniform vec4 uCov[${MAX_COVERS}]; uniform int uCovN; uniform vec4 uWord;
+        uniform vec3 uHiMul, uHiAdd, uWoMul, uWoAdd, uPaper; uniform vec2 uTip;
+        bool inBox(vec4 b) { return vP.x > b.x && vP.y > b.y && vP.x < b.z && vP.y < b.w; }`)
+        .replace('#include <map_fragment>', `#include <map_fragment>
+        for (int i = 0; i < ${MAX_COVERS}; i++) { if (i >= uCovN) break; if (inBox(uCov[i])) { diffuseColor.rgb = uPaper; break; } }
+        for (int i = 0; i < ${MAX_BOXES}; i++) { if (i >= uHiN) break; if (inBox(uHi[i])) { diffuseColor.rgb = diffuseColor.rgb * uHiMul + uHiAdd; break; } }
+        if (inBox(uWord)) diffuseColor.rgb = diffuseColor.rgb * uWoMul + uWoAdd;
+        float outX = ${back ? 'vP.x' : '1.0 - vP.x'};
+        diffuseColor.rgb *= vShade * (1.0 - uTip.y * (1.0 - smoothstep(uTip.x - 0.12, uTip.x + 0.3, outX)));`);
+    };
+    const mesh = new THREE.Mesh(g, m);
+    mesh.frustumCulled = false; mesh.castShadow = !back; m.shadowSide = THREE.DoubleSide;
+    this.scene.add(mesh);
+    return { mesh, u, back, page: 0 };
+  }
+
+  blankTexture() {
+    return this.blank ??= (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 4;
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+  }
+
+  /** Height of the resting page above the lectern, at distance u from the spine. */
+  rest(u, thick) { return FLOOR + 0.002 + thick * (1 - Math.exp(-u / this.gutter)); }
+  /** Set how much of the book lies on each side, and the cover. open: 0 closed, 1 open. */
+  body(read, open = 1) {
+    this.thick = { right: 0.006 + THICK * read, left: 0.006 + THICK * (1 - read) };
+    this.gutter = mix(0.002, 0.022, smooth(open));
+    this.setCover(open, mix(FLOOR + 0.012 + THICK, FLOOR, smooth(open * 1.15)));
+    this.buildBlocks();
+  }
+  readPart(n) { return clamp((rightOf(n) - 1) / PAGES, 0, 1); }
+
+  /** Bend a leaf: t = 0 lies on the left, t = 1 lies on the right. */
+  pose(leaf, t, liftL = 0, liftR = liftL) {
+    const p = leaf.pos, sf = leaf.front.mesh.geometry.attributes.shade, sb = leaf.back.mesh.geometry.attributes.shade, { left, right } = this.thick;
+    const sin = Math.sin(Math.PI * t), G = this.gutter;
+    for (let j = 0; j <= ROWS; j++) {
+      const tt = clamp(t + 0.09 * sin * (j / ROWS - 0.5), 0, 1), bend = 1.25 * Math.PI * tt * (1 - tt) * 2, lift = mix(liftL, liftR, tt);
+      let x = 0, y = 0;
+      for (let i = 0; i <= COLS; i++) {
+        const u = i / COLS, at = j * (COLS + 1) + i, a = Math.PI * tt + bend * (0.5 - u);
+        if (i) { x -= Math.cos(a) / COLS; y += Math.sin(a) / COLS; }
+        p.setXYZ(at, x, y + mix(this.rest(u, left), this.rest(u, right), tt) + lift, (j / ROWS - 0.5) * H);
+        // Light from the upper left. A flat page is exactly 1, so the paper keeps its colour.
+        const n = a + Math.atan(Math.exp(-u / G) / G * mix(left, -right, tt)) * 0.6;
+        const lit = (Math.sin(n) * -0.33 + Math.cos(n) * 0.944) / 0.944, ao = 1 - 0.32 * Math.exp(-u / 0.02);
+        sf.setX(at, Math.min(1, 0.55 + 0.45 * clamp(lit, 0, 1)) * ao); sb.setX(at, Math.min(1, 0.55 + 0.45 * clamp(-lit, 0, 1)) * ao);
+      }
+    }
+    p.needsUpdate = sf.needsUpdate = sb.needsUpdate = true;
+  }
+
+  edges() {
+    const e = this.edgeCanvas = document.createElement('canvas'); e.width = 4; e.height = 64;
+    this.edgeTex = new THREE.CanvasTexture(e); this.edgeTex.colorSpace = THREE.SRGBColorSpace; this.edgeTex.wrapT = THREE.RepeatWrapping;
+    this.blocks = [-1, 1].map(side => {
+      const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map: this.edgeTex, emissive: 0xffffff, emissiveMap: this.edgeTex, emissiveIntensity: 0.55, side: THREE.DoubleSide, roughness: 0.95 }));
+      m.frustumCulled = false; m.castShadow = m.receiveShadow = true; this.scene.add(m); return { m, side };
+    });
+  }
+  buildBlocks() {
+    for (const { m, side } of this.blocks) {
+      const T = side < 0 ? this.thick.left : this.thick.right, pos = [], uv = [], idx = [];
+      const strip = pts => {
+        const base = pos.length / 3;
+        for (const [x, y, z] of pts) { pos.push(x, y, z, x, FLOOR, z); uv.push(0, (y - FLOOR) * 60, 0, 0); }
+        for (let i = 0; i < pts.length - 1; i++) { const a = base + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      };
+      const row = z => Array.from({ length: 25 }, (_, i) => { const u = (i / 24) ** 2 * 0.998; return [side * u, this.rest(u, T) - 0.002, z]; });
+      strip(row(H / 2 - 0.002)); strip(row(-H / 2 + 0.002));
+      const y = this.rest(1, T) - 0.002; strip([[side * 0.998, y, -H / 2 + 0.002], [side * 0.998, y, H / 2 - 0.002]]);
+      m.geometry.dispose(); m.geometry = new THREE.BufferGeometry();
+      m.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      m.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); m.geometry.setIndex(idx); m.geometry.computeVertexNormals();
+      m.visible = side < 0 || T > 0.0065;
+    }
+  }
+
+  // ---------- pages ----------
+  setTheme(t) {
+    this.theme = t; this.scene.background.set(t.room); this.scene.fog.color.set(t.room); this.renderer.toneMappingExposure = t.light; this.lining.color.set(t.dark ? 0x4a4a44 : 0xffffff);
+    const b = this.blankTexture(), c = b.image.getContext('2d'); c.fillStyle = t.paper; c.fillRect(0, 0, 4, 4); b.needsUpdate = true;
+    const e = this.edgeCanvas.getContext('2d'); e.fillStyle = t.edge; e.fillRect(0, 0, 4, 64);
+    e.fillStyle = 'rgba(0,0,0,.16)'; for (let y = 0; y < 64; y += 8) e.fillRect(0, y, 4, 3); this.edgeTex.needsUpdate = true;
+    for (const { u } of this.sheets()) {
+      u.uHiMul.value.set(t.hiMul); u.uHiAdd.value.set(t.hiAdd); u.uWoMul.value.set(t.woMul); u.uWoAdd.value.set(t.woAdd); u.uPaper.value.set(t.paper);
+    }
+    this.redraw();
+  }
+  /** Draw every page again: new theme, new colours, or a restored graphics context. */
+  redraw() {
+    this.fitTextures();
+    this.epoch = (this.epoch ?? 0) + 1; this.failed.clear();
+    for (const e of this.pool) e.stale = true;
+    this.pump(); this.invalidate();
+  }
+  /** Ask again for pages that could not be loaded. */
+  retry() { this.failed.clear(); this.pump(); }
+  get missing() { return this.visiblePages().some(n => this.failed.has(n)); }
+  /** Texture size that suits the screen and the zoom: too large blurs small text, too small blurs zoomed text. */
+  fitTextures() {
+    if (!this.h) return false;
+    const half = this.goal.half; this.goal.half = this.isSingle ? 0.515 : 1.06; const unit = this.unit; this.goal.half = half;
+    const need = unit * this.goal.zoom * this.renderer.getPixelRatio() * 1.2;
+    const sizes = [768, 1024, 1280, 1536, ...(this.phone ? [] : [2048, 2560])].filter(v => v <= this.renderer.capabilities.maxTextureSize / ASPECT);
+    const w = sizes.find(v => v >= need) ?? sizes.at(-1);
+    if (w === this.scratch.width) return false;
+    this.scratch.width = w; this.scratch.height = Math.round(w * ASPECT);
+    this.poolSize = w > 2048 ? 6 : this.phone && w > 1280 ? 6 : 8;
+    // The size of a texture is fixed once it is on the graphics card. Keep the old ones on show until replaced.
+    for (const e of this.pool) { e.stale = true; e.old = true; }
+    this.epoch = (this.epoch ?? 0) + 1;
+    return true;
+  }
+  wanted() {
+    const r = rightOf(this.page), list = [];
+    for (const s of this.sheets()) if (s.page && s.mesh.visible) list.push(s.page);
+    for (const k of [r, r + 1, r + 2, r + 3, r - 1, r - 2]) list.push(k);
+    if (this.queued) list.push(this.queued);
+    return [...new Set(list)].filter(n => n >= 1 && n <= PAGES).slice(0, this.poolSize);
+  }
+  async pump() {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      for (;;) {
+        const wanted = this.wanted();
+        if (!this.h) break;
+        const n = wanted.find(n => !this.failed.has(n) && !this.pool.some(e => e.page === n && !e.stale));
+        if (!n) break;
+        const epoch = this.epoch;
+        try {
+          const art = await this.draw(this.scratch, n);
+          if (epoch !== this.epoch) continue;
+          let e = this.pool.find(e => e.page === n);
+          if (e?.old) { this.drop(e); e = null; }
+          for (const x of [...this.pool]) if (!e && this.pool.length >= this.poolSize && (x.old || this.pool.length > this.poolSize) && !this.wanted().includes(x.page)) this.drop(x);
+          if (!e && this.pool.length < this.poolSize) {
+            const t = new THREE.CanvasTexture(this.scratch); t.colorSpace = THREE.SRGBColorSpace;
+            t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+            this.pool.push(e = { t });
+          }
+          if (!e) { const w = this.wanted(); e = this.pool.find(e => !w.includes(e.page)); }
+          if (!e) break;
+          this.arts.delete(e.page);
+          e.page = n; e.stale = false; e.t.needsUpdate = true; this.renderer.initTexture(e.t);
+          this.arts.set(n, art);
+          this.refresh();
+          this.dispatchEvent(new CustomEvent('drawn', { detail: n }));
+        } catch (err) {
+          console.error('page', n, err); this.failed.add(n);
+          this.dispatchEvent(new CustomEvent('pageerror', { detail: n }));
+        }
+        await new Promise(r => setTimeout(r, this.turn ? 60 : 0));
+      }
+    } finally { this.pumping = false; }
+  }
+  drop(e) { e.t.dispose(); this.pool.splice(this.pool.indexOf(e), 1); this.arts.delete(e.page); }
+  setSlot(slot, n) {
+    slot.page = n >= 1 && n <= PAGES ? n : 0;
+    slot.mesh.visible = true;
+  }
+  /** Give each sheet its texture and its marks. */
+  refresh() {
+    for (const s of this.sheets()) {
+      const e = this.pool.find(e => e.page === s.page);
+      s.mesh.material.map = e?.t ?? this.blankTexture();
+      const art = e && this.arts.get(s.page), { ayah, word, cover } = this.marks;
+      const put = (list, count, match, find = boxes) => {
+        const b = art && match ? find(art, match).slice(0, list.value.length) : [];
+        b.forEach((v, i) => list.value[i].set(...v)); count.value = b.length;
+      };
+      put(s.u.uHi, s.u.uHiN, ayah && (w => w.s === ayah[0] && w.a === ayah[1]));
+      put(s.u.uCov, s.u.uCovN, cover, covers);
+      const wb = art && word ? boxes(art, w => w.s === word[0] && w.a === word[1] && w.w === word[2], 0.003)[0] : null;
+      s.u.uWord.value.set(...(wb ?? [0, 0, 0, 0]));
+    }
+    this.invalidate();
+  }
+  mark(m) { Object.assign(this.marks, m); this.refresh(); }
+
+  // ---------- turning ----------
+  get single() { return this.isSingle; }
+  settle() {
+    this.turn = null;
+    const r = rightOf(this.page), { left, right } = this.slots;
+    for (const l of this.leaves) for (const f of [l.front, l.back]) { f.mesh.visible = false; f.page = 0; }
+    this.body(this.closed ? 0 : this.readPart(this.page), this.closed ? 0 : 1);
+    this.setSlot(left, r + 1); this.setSlot(right, r);
+    if (this.closed) left.mesh.visible = right.mesh.visible = false;
+    this.pose(this.flat[0], 0); this.pose(this.flat[1], 1);
+    left.u.uTip.value.set(0, 0); right.u.uTip.value.set(0, 0);
+    this.aim(); this.refresh(); this.pump(); this.shadows = true;
+  }
+  restX(n) { return this.isSingle ? (isRight(n) ? 0.5 : -0.5) : 0; }
+
+  next() { return this.step(1); }
+  prev() { return this.step(-1); }
+  target(dir) {
+    const n = this.isSingle ? this.page + dir : rightOf(this.page) + 2 * dir;
+    return clamp(n, 1, PAGES);
+  }
+  step(dir) {
+    if (this.closed) { if (dir > 0) this.open(); return; }
+    if (this.turn) this.finish();
+    const n = this.target(dir);
+    if (n !== this.page && !(dir < 0 && this.page <= 2 && rightOf(n) === rightOf(this.page) && !this.isSingle)) this.go(n);
+    else if (dir < 0) this.close();
+  }
+  /** Go to a page. A near page turns one leaf, a far one lets several leaves run. */
+  go(n, animate = true) {
+    n = clamp(Math.round(n), 1, PAGES);
+    if (this.turn) this.finish();
+    if (this.closed) { this.page = n; this.open(animate); return; }
+    if (n === this.page) return;
+    if (!animate || !this.turn3d) { this.commit(n); return; }
+    this.begin(n, Math.abs(rightOf(n) - rightOf(this.page)) > 6 ? this.leaves.length - 1 : 1); this.turn.auto = 1;
+  }
+  open(animate = true) {
+    if (!this.closed || this.turn) return;
+    this.dispatchEvent(new CustomEvent('opening'));
+    if (!animate || !this.turn3d) { this.closed = false; this.lean = { yaw: 0, pitch: 0 }; this.commit(this.page); this.dispatchEvent(new CustomEvent('opened')); return; }
+    this.cover('open'); this.turn.auto = 1;
+  }
+  close() {
+    if (this.closed) return;
+    if (this.turn) this.finish();
+    this.dispatchEvent(new CustomEvent('closing'));
+    if (!this.turn3d) { this.closed = true; this.commit(this.page); this.dispatchEvent(new CustomEvent('closed')); return; }
+    this.cover('close'); this.turn.p = this.turn.from = 1; this.turn.auto = -1; this.applyTurn();
+  }
+  /** Opening swings the cover and lets leaves run to the page. Closing is the same, backwards. */
+  cover(kind) {
+    const r = rightOf(this.page), N = this.leaves.length;
+    this.turn = { kind, n: this.page, dir: 1, p: 0, from: 0, auto: 0, N, time: kind === 'open' ? 2.3 : 1.5 };
+    this.lean = { yaw: 0, pitch: 0 }; this.orbit = { yaw: 0, pitch: 0 };
+    this.dress(0, r, r + 1, 0); this.closed = kind === 'close'; this.aim(); this.closed = kind === 'open';
+    this.applyTurn(); this.refresh(); this.pump();
+  }
+  /** Put pages on the faces of the leaves: from/to are right-hand pages, 0 is plain paper. */
+  dress(oldRight, newRight, leftStatic, rightStatic, dir = 1, oldLeft = 0, newLeft = 0) {
+    const N = this.turn.N;
+    this.leaves.forEach((l, i) => {
+      const on = i < N; l.front.mesh.visible = l.back.mesh.visible = on; if (!on) { l.front.page = l.back.page = 0; return; }
+      const first = i === 0, last = i === N - 1;
+      this.setSlot(l.front, dir > 0 ? (first ? oldLeft : 0) : (last ? newLeft : 0));
+      this.setSlot(l.back, dir > 0 ? (last ? newRight : 0) : (first ? oldRight : 0));
+    });
+    this.setSlot(this.slots.left, leftStatic); this.setSlot(this.slots.right, rightStatic);
+  }
+  begin(n, N = 1) {
+    const from = rightOf(this.page), to = rightOf(n), dir = Math.sign(n - this.page), flip = from !== to;
+    this.turn = { kind: flip ? 'flip' : 'pan', n, dir, p: 0, from: 0, auto: 0, N, flip, x0: this.restX(this.page), x1: this.restX(n), r0: this.readPart(this.page), r1: this.readPart(n), time: flip ? 0.55 + 0.11 * (N - 1) : 0.26 };
+    this.failed.clear();
+    if (flip) {
+      this.dress(from, to, dir > 0 ? to + 1 : from + 1, dir > 0 ? from : to, dir, from + 1, to + 1);
+      this.applyTurn();
+    }
+    this.refresh(); this.pump();
+  }
+  applyTurn() {
+    const T = this.turn, p = T.p, N = T.N, { left, right } = this.slots;
+    if (T.kind !== 'pan') {
+      const covering = T.kind !== 'flip';
+      let read, open = 1;
+      if (covering) { open = ease(clamp(p / 0.52, 0, 1)); read = this.readPart(T.n) * smooth((p - 0.38) / 0.62); } else read = mix(T.r0, T.r1, smooth(p));
+      this.body(read, open);
+      let shadeL = 0, shadeR = 0, tipL = 0, tipR = 0, landed = false;
+      for (let i = 0; i < N; i++) {
+        const q = covering ? clamp((p - 0.3 - i * 0.32 / N) / (0.7 - 0.32 * (N - 1) / N), 0, 1) : N === 1 ? p : clamp(p * (1 + (N - 1) * 0.2) - i * 0.2, 0, 1);
+        const e = covering || N > 1 ? ease(q) : q, t = T.dir > 0 ? e : 1 - e;
+        const up = 0.0016, late = up * (i + 1), early = up * (N - i);
+        this.pose(this.leaves[i], t, T.dir > 0 ? early : late, T.dir > 0 ? late : early);
+        if (t > 0.98 || (T.dir < 0 && t > 0.5)) landed = true;
+        const x = -Math.cos(Math.PI * t), amt = 0.36 * Math.sin(Math.PI * t);
+        if (x < 0.25 && amt * clamp(1 - x * 4, 0, 1) > shadeL) { shadeL = amt * clamp(1 - x * 4, 0, 1); tipL = Math.max(0, -x); }
+        if (x > -0.25 && amt * clamp(1 + x * 4, 0, 1) > shadeR) { shadeR = amt * clamp(1 + x * 4, 0, 1); tipR = Math.max(0, x); }
+      }
+      this.pose(this.flat[0], 0); this.pose(this.flat[1], 1);
+      left.u.uTip.value.set(tipL, shadeL); right.u.uTip.value.set(tipR, shadeR);
+      if (covering) { right.mesh.visible = landed && open > 0.99; this.blocks[1].m.visible = right.mesh.visible; const on = p > 0.03; left.mesh.visible = on; for (const l of this.leaves) l.front.mesh.visible = l.back.mesh.visible = on; }
+      this.shadows = true;
+    }
+    if (T.x0 !== undefined) { this.goal.x = mix(T.x0, T.x1, p); if (this.view) this.view.x = this.goal.x; }
+    this.invalidate();
+  }
+  finish() {
+    const T = this.turn; if (!T) return;
+    if (T.kind === 'open') { this.closed = false; this.commit(T.n); this.dispatchEvent(new CustomEvent('opened')); } else if (T.kind === 'close') { this.closed = true; this.commit(T.n); this.dispatchEvent(new CustomEvent('closed')); }
+    else if (T.auto >= 0) this.commit(T.n); else this.settle();
+  }
+  commit(n) {
+    const fresh = n !== this.shownPage && (this.isSingle || rightOf(n) !== rightOf(this.shownPage ?? -9));
+    this.page = this.shownPage = n; this.settle();
+    if (this.closed) this.shownPage = undefined; else if (fresh) { this.goal.z = -9; this.limit(); }   // a new page starts at its first line
+    this.dispatchEvent(new CustomEvent('page', { detail: n }));
+  }
+
+  // ---------- view ----------
+  setInsets(top, bottom) { this.insets = { top, bottom }; this.resize(); }
+  resize() {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(devicePixelRatio, this.phone ? 3 : 2, Math.sqrt((this.phone ? 4.2e6 : 8e6) / (w * h)));
+    this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false);
+    this.w = w; this.h = h; this.camera.aspect = w / h;
+    const was = this.isSingle; this.isSingle = w / h < 1;
+    this.tall = !this.isSingle && h < 520;          // short landscape screens fit the width and scroll
+    if (was !== this.isSingle) { if (this.turn) this.finish(); else this.settle(); }
+    this.aim();
+    if (this.tall && !this.wasTall) this.goal.z = -9;
+    this.wasTall = this.tall; this.limit();
+    this.view = { ...this.goal };
+    this.placeCamera(); this.invalidate(); this.fitTextures(); this.pump();
+  }
+  setView3d(on) { this.view3d = on; this.orbit = { pitch: 0, yaw: 0 }; this.setZoom(1); this.aim(); this.invalidate(); }
+  /** Where the camera should be for the present state. */
+  aim() {
+    const g = this.goal, cl = this.closed;
+    if (cl) { g.x = -0.5; g.z = 0; g.zoom = 1; }
+    else if (!(g.zoom > 1.01) || this.isSingle) g.x = this.turn?.x0 !== undefined ? g.x : this.restX(this.page);
+    g.half = cl ? (this.isSingle ? 0.68 : 0.85) : this.isSingle ? 0.515 : 1.06;
+    const flat = !this.view3d || this.tall, base = cl ? 0.66 : flat ? 0.015 : this.isSingle ? 0.27 : 0.44;
+    const k = cl ? 1 : clamp(1 - (g.zoom - 1) * 1.4, 0, 1);      // close up, look straight at the text
+    g.pitch = clamp((base + this.orbit.pitch + (flat && !cl ? 0 : this.lean.pitch)) * k, 0.005, 1.15);
+    g.yaw = ((cl ? 0.26 : 0) + this.orbit.yaw + (flat && !cl ? 0 : this.lean.yaw)) * k;
+  }
+  /** Distance at which the book just fits between the bars. */
+  distance(v) {
+    const tan = Math.tan(this.camera.fov * Math.PI / 360), free = clamp((this.h - this.insets.top - this.insets.bottom) / this.h, 0.3, 1);
+    const tx = tan * this.w / this.h * 0.985, ty = tan * free * (this.closed ? 0.8 : 0.985), sp = Math.sin(v.pitch), cp = Math.cos(v.pitch), sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+    let d = 0;
+    for (const px of [-v.half, v.half]) for (const pz of [-H / 2 - 0.03, H / 2 + 0.03]) {
+      const x = px * cy - pz * sy, z = px * sy + pz * cy;               // turned into the camera's frame
+      const up = -z * cp, toward = z * sp;                              // above the middle, and nearer to the eye
+      d = Math.max(d, Math.abs(x) / tx + toward, this.tall ? 0 : Math.abs(up) / ty + toward);
+    }
+    return d;
+  }
+  get unit() { return this.h ? this.h / (2 * Math.tan(this.camera.fov * Math.PI / 360) * this.distance(this.goal)) : 0; }
+  limit() {
+    if (this.closed) return;
+    const g = this.goal, u = this.unit * g.zoom, freeH = (this.h - this.insets.top - this.insets.bottom) / u, freeW = this.w / u;
+    const z = g.zoom > 1.01 || this.tall ? Math.max(0, (H + (this.tall ? 0.2 : 0.05) - freeH) / 2) : 0; g.z = clamp(g.z, -z, z);
+    if (g.zoom > 1.01) {
+      const c = this.isSingle ? this.restX(this.page) : 0, m = Math.max(0, ((this.isSingle ? 1.02 : 2.04) - freeW) / 2); g.x = clamp(g.x, c - m, c + m);
+    } else if (!this.turn) g.x = this.restX(this.page);
+  }
+  get zoomed() { return this.goal.zoom > 1.01; }
+  setZoom(z, px = this.w / 2, py = this.h / 2) {
+    if (this.closed) return;
+    const g = this.goal, old = g.zoom, u = this.unit; z = clamp(z, 1, 4);
+    const k = 1 / (u * old) - 1 / (u * z);
+    g.x += (px - this.w / 2) * k; g.z += (py - this.h / 2) * k; g.zoom = z;
+    this.aim(); this.limit(); this.invalidate();
+    clearTimeout(this.sharpen); this.sharpen = setTimeout(() => { if (this.fitTextures()) this.pump(); }, 350);
+  }
+  pan(dx, dy) { const u = this.unit * this.goal.zoom; this.goal.x -= dx / u; this.goal.z -= dy / u; this.limit(); this.invalidate(); }
+  turnView(dx, dy) {
+    this.orbit.yaw = clamp(this.orbit.yaw - dx * 0.004, -0.9, 0.9); this.orbit.pitch = clamp(this.orbit.pitch - dy * 0.004, -0.6, 0.8);
+    this.aim(); this.invalidate();
+  }
+  placeCamera() {
+    const c = this.camera, v = this.view, d = this.distance(v) / v.zoom, y = 0.08;
+    const sp = Math.sin(v.pitch), cp = Math.cos(v.pitch), sy = Math.sin(v.yaw), cy = Math.cos(v.yaw);
+    c.position.set(v.x + d * sp * sy, y + d * cp, v.z + d * sp * cy);
+    c.up.set(-sy * cp, sp, -cy * cp); c.lookAt(v.x, y, v.z);
+    c.near = Math.max(0.05, d - 2.6); c.far = d + 14;
+    this.scene.fog.near = d + 0.9; this.scene.fog.far = d + 5.5;
+    c.setViewOffset(this.w, this.h, 0, this.closed ? 0 : (this.insets.bottom - this.insets.top) / 2, this.w, this.h);
+  }
+  invalidate() { this.dirty = true; }
+  frame(now) {
+    const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
+    if (!this.view) return;
+    const T = this.turn;
+    if (T?.auto) {
+      T.clock = (T.clock ?? 0) + dt / T.time;
+      const c = Math.min(1, T.clock), e = T.dragged ? 1 - (1 - c) ** 3 : T.kind === 'flip' && T.N === 1 || T.kind === 'pan' ? ease(c) : c;
+      T.p = mix(T.from, T.auto > 0 ? 1 : 0, e);
+      this.applyTurn();
+      if (T.clock >= 1) this.finish();
+    }
+    // A slow sway lets the gilding catch the light while the mushaf is closed. It rests when nobody is there.
+    if (this.closed && !T && !this.calm && now - this.awake < 12000 && !document.querySelector('dialog[open]')) {
+      this.sway = (this.sway ?? 0) + dt; this.lean.yaw = 0.09 * Math.sin(this.sway / 2.6); this.aim(); this.dirty = true;
+    }
+    const v = this.view, g = this.goal, slow = T && T.x0 === undefined || this.closed ? 3.2 : 0;
+    for (const a in v) {
+      const d = g[a] - v[a], k = 1 - Math.exp(-dt * (slow || (a === 'pitch' || a === 'yaw' || a === 'half' ? 6 : 16)));
+      if (Math.abs(d) > 1e-4) { v[a] += d * k; this.dirty = true; } else v[a] = g[a];
+    }
+    if (!this.dirty || !this.w) return;
+    this.dirty = false; this.placeCamera();
+    if (this.shadows) { this.renderer.shadowMap.needsUpdate = true; this.shadows = false; }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  // ---------- touch and mouse ----------
+  input() {
+    const el = this.canvas, pts = new Map(); let start = null, pinch = null;
+    el.style.touchAction = 'none';
+    el.addEventListener('pointerdown', e => {
+      if (e.button === 1) return;
+      el.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 1) {
+        if (this.turn) { if (this.turn.kind === 'flip' || this.turn.kind === 'pan') this.finish(); else { this.turn.time = 0.5; this.turn.from = this.turn.p; this.turn.clock = 0; } }
+        // The screen edge belongs to the system's back gesture.
+        const edge = e.pointerType === 'touch' && (e.clientX < 18 || e.clientX > innerWidth - 18);
+        start = { x: e.clientX, y: e.clientY, t: e.timeStamp, mode: e.button === 2 || e.shiftKey ? 'orbit' : null, edge, trail: [] };
+      } else {
+        if (this.turn && start?.mode === 'turn') { this.release(false); }
+        start = null; pinch = this.spread(pts); pinch.d0 = pinch.d;
+      }
+    });
+    el.addEventListener('contextmenu', e => e.preventDefault());
+    el.addEventListener('dblclick', () => { if (this.zoomed) this.setZoom(1); this.orbit = { pitch: 0, yaw: 0 }; this.aim(); this.invalidate(); });
+    el.addEventListener('pointermove', e => {
+      if (!pts.has(e.pointerId)) {
+        if (e.pointerType === 'mouse' && !this.calm && !this.closed && !this.turn) { this.lean = { yaw: (e.clientX / this.w - 0.5) * -0.1, pitch: (e.clientY / this.h - 0.5) * -0.07 }; this.aim(); this.invalidate(); }
+        return;
+      }
+      const old = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pinch && pts.size >= 2) {
+        const s = this.spread(pts);
+        const zoom = Math.abs(s.d - pinch.d0) > 24 || this.zoomed;
+        if (zoom) { this.setZoom(this.goal.zoom * s.d / pinch.d, s.x, s.y); this.pan(s.x - pinch.x, s.y - pinch.y); } else this.turnView(s.x - pinch.x, s.y - pinch.y);
+        s.d0 = pinch.d0; pinch = s; return;
+      }
+      if (!start) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (start.mode === 'orbit') { this.turnView(e.clientX - old[0], e.clientY - old[1]); return; }
+      if (!start.mode) {
+        if (Math.hypot(dx, dy) < 9) return;
+        if (this.closed || this.turn) start.mode = 'swipe';
+        else if (this.zoomed) start.mode = 'pan';
+        else if (Math.abs(dx) > Math.abs(dy) && !start.edge) {
+          const n = this.target(dx > 0 ? 1 : -1);
+          if (n !== this.page && this.turn3d) { this.begin(n); start.mode = 'turn'; start.x = e.clientX; } else start.mode = 'swipe';
+        } else start.mode = this.tall ? 'pan' : 'none';
+      }
+      if (start.mode === 'pan') this.pan(this.zoomed ? e.clientX - old[0] : 0, e.clientY - old[1]);
+      if (start.mode === 'turn' && this.turn) {
+        const T = this.turn, span = this.unit * (T.flip && !this.isSingle ? 1.7 : 1);
+        T.p = clamp((e.clientX - start.x) * T.dir / span, 0, 1); this.applyTurn();
+        start.trail.push([e.timeStamp, e.clientX]); if (start.trail.length > 6) start.trail.shift();
+      }
+    });
+    const up = e => {
+      if (!pts.delete(e.pointerId)) return;
+      if (pinch) { if (pts.size < 2) pinch = null; return; }
+      if (!start) return;
+      const s = start; start = null;
+      const dx = e.clientX - s.x;
+      if (s.mode === 'turn' && this.turn) {
+        const a = s.trail[0], b = s.trail.at(-1), v = a && b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) * this.turn.dir : 0;
+        this.release(e.type !== 'pointercancel' && (v > 0.35 || (this.turn.p > 0.2 && v > -0.2)));
+      } else if (s.mode === 'swipe' && Math.abs(dx) > 40 && e.type !== 'pointercancel') this.step(dx > 0 ? 1 : -1);
+      else if (!s.mode && e.type === 'pointerup' && e.timeStamp - s.t < 600) this.tap(e.clientX, e.clientY);
+    };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    el.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) this.setZoom(this.goal.zoom * Math.exp(-e.deltaY * 0.004), e.clientX, e.clientY);
+      else if (this.zoomed || this.tall) this.pan(-e.deltaX, -e.deltaY);
+      else if (Math.abs(e.deltaY) > 4 && e.timeStamp - (this.wheelAt ?? 0) > 450) { this.wheelAt = e.timeStamp; this.step(e.deltaY > 0 ? 1 : -1); }
+    }, { passive: false });
+  }
+  spread(pts) {
+    const [a, b] = [...pts.values()];
+    return { d: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 };
+  }
+  release(commit) {
+    const T = this.turn; T.from = T.p; T.clock = 0; T.dragged = true; T.auto = commit ? 1 : -1;
+    T.time = clamp(0.4 * (commit ? 1 - T.p : T.p), 0.12, 0.4);
+  }
+  tap(cx, cy) {
+    if (this.closed) { this.open(); return; }
+    const b = this.canvas.getBoundingClientRect();
+    const p = new THREE.Vector2((cx - b.left) / b.width * 2 - 1, 1 - (cy - b.top) / b.height * 2);
+    const ray = new THREE.Raycaster(); ray.setFromCamera(p, this.camera);
+    let word = null, page = 0;
+    for (const s of [this.slots.left, this.slots.right]) {
+      const hit = ray.intersectObject(s.mesh)[0], art = this.arts.get(s.page);
+      if (hit) { page = s.page; if (art) word = wordAt(art, hit.uv.x, 1 - hit.uv.y); break; }
+    }
+    this.dispatchEvent(new CustomEvent('tap', { detail: { page, word, side: cx < b.left + b.width / 2 ? 'left' : 'right' } }));
+  }
+  /** When the page is larger than the screen, bring a word or an ayah into view. */
+  reveal([s, a], word = 0) {
+    if (this.closed || this.turn || !(this.tall || this.zoomed)) return;
+    for (const slot of [this.slots.left, this.slots.right]) {
+      const art = this.arts.get(slot.page), all = art && boxes(art, w => w.s === s && w.a === a), b = word && art ? boxes(art, w => w.s === s && w.a === a && w.w === word) : all;
+      if (!b?.length) continue;
+      const g = this.goal, u = this.unit * g.zoom, halfH = (this.h - this.insets.top - this.insets.bottom) / u / 2, halfW = this.w / u / 2, x0 = slot.back ? 0 : -1;
+      const top = (b[0][1] - 0.5) * H, end = (b[0][3] - 0.5) * H, mid = x0 + (b[0][0] + b[0][2]) / 2;
+      if (top < g.z - halfH + 0.03 || end > g.z + halfH - 0.03) g.z = top + halfH - 0.08;
+      if (this.zoomed && Math.abs(mid - g.x) > halfW - 0.05) g.x = mid;
+      this.limit(); this.invalidate(); return;
+    }
+  }
+  /** Lowest point of an ayah on the screen, 0..1 from the top, so a bar can stay off it. */
+  ayahBottom([s, a]) {
+    for (const slot of [this.slots.left, this.slots.right]) {
+      const art = this.arts.get(slot.page), b = art && boxes(art, w => w.s === s && w.a === a);
+      if (b?.length) { const v = new THREE.Vector3(slot.back ? 0.5 : -0.5, 0.06, (Math.max(...b.map(r => r[3])) - 0.5) * H).project(this.camera); return (1 - v.y) / 2; }
+    }
+    return 0;
+  }
+  visiblePages() { const r = rightOf(this.page); return this.isSingle ? [this.page] : [r, r + 1]; }
+}

@@ -1,0 +1,67 @@
+# Quran 3D · المصحف ثلاثي الأبعاد
+
+A 3D Madinah mushaf (Hafs, 604 pages) with recitation, for phones and computers. Created by Munes Bani Fawaz.
+
+Plain HTML, CSS and JavaScript: no build step, no packages to install, no accounts, no backend.
+
+## Run
+
+    node dev-server.mjs        # http://localhost:8123/Quran-3D/  (reloads on every change)
+
+## Publish on GitHub Pages
+
+1. `node tools/stamp.mjs` after any change. It updates the offline version; without it, visitors keep the old files.
+2. Push, then in the repository: Settings > Pages > Deploy from a branch > `/ (root)`.
+
+All paths are relative, so any repository name works. `id` in `manifest.webmanifest` is `/Quran-3D/`; change it if the repository has another name.
+
+## What comes from where
+
+| What | Source | Where it lives |
+|---|---|---|
+| Pages, text, surah and juz index | [quran.ws](https://quran.ws/) release of the King Fahd Complex mushaf (1441 AH), CC BY 4.0 | `quran/`, unmodified, SHA-256 checked |
+| Newer page releases | cdn.quran.ws, checked at start; used only if its checks pass | browser cache |
+| Tajweed colours | cdn.quran.ws | fetched when turned on |
+| Recitation and timings | [mp3quran.net](https://mp3quran.net/), then [everyayah.com](https://everyayah.com/) | streamed, never stored in this repository |
+| Tafsir al-Muyassar and the translations (78 in 58 languages) | [QuranEnc.com](https://quranenc.com/), unmodified; title and version shown with each translation | fetched, then kept on the device; saved whole by the download button in Settings |
+| three.js (MIT), quran.ws engine (MIT), fonts (OFL) | | `vendor/` |
+
+Update the bundled mushaf: `node tools/sync-quran.mjs`, then `node tools/stamp.mjs`. It stops if any digest or count
+(604 pages, 114 surahs, 6,236 ayahs, 77,432 words) is wrong. Never edit `quran/` by hand.
+
+Audio is streamed: complete recitations are far too large for this repository. MP3Quran allows copying its material
+([its statement](https://www.mp3quran.net/eng/privacy)); EveryAyah publishes no terms on its home page.
+
+The connection button in the top bar switches the app offline for testing; controls that need internet are hidden while offline.
+
+The last page and the bookmarks are kept on the device, so the address stays clean. A link ending in `#p=255` opens that page once.
+
+## Controls
+
+| | Phone | Computer |
+|---|---|---|
+| Open the mushaf | tap | click, Enter |
+| Next / previous page | swipe right / left | ← / →, wheel, drag |
+| Ayah menu | tap an ayah | click |
+| Zoom | pinch | Ctrl + wheel, + − 0 |
+| Turn the view | two fingers together | right-button drag, double-click resets |
+| Play | button | Space |
+| Next / previous ayah | buttons, or tap an ayah | ↓ / ↑ (recited while playing, otherwise selected) |
+| Also | tap a margin hides the bars | V view, N night, B bookmark, L repeat, H bars, F full screen, C close, / search |
+
+The closed mushaf shows the credits in a scrolling frame; hovering or holding it pauses the scroll. The list is `CREDITS` in `js/i18n.js`.
+
+## Disclaimer
+
+Shown in the app from the closed mushaf and from Settings; the text is `NOTICE` in `js/i18n.js`. An independent, unofficial work,
+not reviewed or approved by its sources, provided as is with no warranty. The printed mushaf is the reference. Tafsir and
+translations are human explanations of the meanings, not the Quran itself, and this app is not a source of fatwa.
+
+## Rule: source data is never changed
+
+Quran pages, tafsir and translations are shown exactly as their publisher issued them. If a text looks wrong, report it to the publisher; do not edit it here.
+
+## Code
+
+`js/book.js` pages, turning, camera, touch · `js/scene.js` cover, lectern, light · `js/page-art.js` draws a page ·
+`js/net.js` online/offline switch · `js/quran.js` all Quran data · `js/player.js` recitation · `js/main.js` interface · `js/i18n.js` words and credits · `sw.js` offline

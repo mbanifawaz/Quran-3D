@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.quran.ws https://api.mp3quran.net https://quranenc.com; media-src data: https://*.mp3quran.net https://everyayah.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>المصحف ثلاثي الأبعاد</title>
+<meta name="description" content="مصحف المدينة ثلاثي الأبعاد مع التلاوة · A 3D Madinah mushaf with recitation">
+<meta name="theme-color" content="#0f2a24">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="المصحف">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/180.png">
+<link rel="preload" href="vendor/fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<canvas id="book" aria-hidden="true"></canvas>
+<main id="reader" class="sr" lang="ar" dir="rtl" aria-live="off"></main>
+
+<header id="top" class="bar">
+  <button id="openIndex" class="title" aria-haspopup="dialog"><b id="surahName">…</b><span id="where"></span></button>
+  <span class="grow"></span>
+  <button id="net" class="net" aria-pressed="false"><svg><use href="#i-net"/></svg><span id="netText"></span></button>
+  <button class="icon" id="openSearch" data-label="search"><svg><use href="#i-search"/></svg></button>
+  <button class="icon" id="bookmark" data-label="bookmark" aria-pressed="false"><svg><use href="#i-mark"/></svg></button>
+  <button class="icon" id="hide" data-label="hifz" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+  <button class="icon" id="night" data-label="night"><svg><use href="#i-moon"/></svg></button>
+  <button class="icon" id="openSettings" data-label="settings" aria-haspopup="dialog"><svg><use href="#i-gear"/></svg></button>
+</header>
+
+<button id="next" class="turn" data-label="nextPage"><svg><use href="#i-left"/></svg></button>
+<button id="prev" class="turn" data-label="prevPage"><svg><use href="#i-right"/></svg></button>
+<button id="view3d" class="float icon" data-label="view3d" aria-pressed="true"><svg><use href="#i-cube"/></svg></button>
+<div id="shahada" lang="ar" dir="rtl" role="img" aria-label="أشهد أن لا إله إلا الله وأشهد أن محمدا رسول الله"><i></i><p><span>أَشْهَدُ أَنْ</span> <span>لَا إِلٰهَ إِلَّا اللّٰهُ</span> <span>وَأَشْهَدُ أَنَّ</span> <span>مُحَمَّدًا رَسُولُ اللّٰهِ</span></p><i></i></div>
+<aside id="reel" class="reel" data-label="sources"><div class="glass"><div id="reelRoll" class="roll"></div></div></aside>
+<div id="cover"><button id="openBook"><b data-t="continueAt"></b><span id="continueAt"></span></button><div class="more"><div id="coverMarks"></div><button id="coverIndex"><svg><use href="#i-book"/></svg><span data-t="index"></span></button></div><small data-t="createdBy"></small><button class="notice" data-t="notice" aria-haspopup="dialog"></button></div>
+<button id="follow" class="chip" hidden data-t="backToAyah"></button>
+
+<section id="ayahBar" class="ayahbar" hidden aria-live="polite">
+  <b id="ayahRef"></b>
+  <button id="abPlay" data-needs="sound"><svg><use href="#i-play"/></svg><span data-t="play"></span></button>
+  <button id="abLoop" data-needs="sound"><svg><use href="#i-loop"/></svg><span data-t="loop"></span></button>
+  <button id="abTafsir" data-needs="tafsir"><svg><use href="#i-book"/></svg><span data-t="tafsir"></span></button>
+  <button id="abMark"><svg><use href="#i-mark"/></svg><span data-t="mark"></span></button>
+  <button id="abCopy"><svg><use href="#i-copy"/></svg><span data-t="copy"></span></button>
+  <button id="abClose" class="icon" data-label="close"><svg><use href="#i-x"/></svg></button>
+</section>
+
+<footer id="player" class="bar" dir="ltr">
+  <button class="icon" id="nextAyah" data-needs="sound" data-label="nextAyah"><svg><use href="#i-ff" transform="matrix(-1 0 0 1 24 0)"/></svg></button>
+  <button class="icon main" id="playPause" data-needs="sound" data-label="playPause"><svg><use id="ppIcon" href="#i-play"/></svg></button>
+  <button class="icon" id="prevAyah" data-needs="sound" data-label="prevAyah"><svg><use href="#i-ff"/></svg></button>
+  <button class="reciter" id="openReciters" data-needs="sound" aria-haspopup="dialog" dir="auto"><span id="reciterName">…</span><small id="nowAyah"></small></button>
+  <button class="icon" id="openRepeat" data-needs="sound" data-label="repeat" aria-haspopup="dialog" aria-pressed="false"><svg><use href="#i-loop"/></svg></button>
+  <button class="icon" id="full" data-label="fullscreen"><svg><use href="#i-full"/></svg></button>
+</footer>
+
+<dialog id="dIndex" class="panel side">
+  <header><h2 data-t="index"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <input id="q" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" data-ph="searchHint" data-label="search">
+  <div class="tabs" role="tablist"><button role="tab" data-tab="surahs" data-t="surahs"></button><button role="tab" data-tab="juz" data-t="juzs"></button><button role="tab" data-tab="marks" data-t="marks"></button></div>
+  <div id="list" class="list"></div>
+  <label class="slider"><span id="pageLabel"></span><input id="pageSlider" type="range" min="1" max="604" step="1"></label>
+</dialog>
+
+<dialog id="dReciters" class="panel side">
+  <header><h2 data-t="reciters"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <input id="rq" type="search" autocomplete="off" data-ph="reciterHint" data-label="reciterHint">
+  <div id="rlist" class="list"></div>
+</dialog>
+
+<dialog id="dRepeat" class="panel small">
+  <header><h2 data-t="repeatTitle"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <div class="row chips"><button data-range="ayah" data-t="thisAyah"></button><button data-range="page" data-t="thisPage"></button><button data-range="surah" data-t="thisSurah"></button></div>
+  <div class="row"><label><span data-t="surah"></span><select id="rS"></select></label></div>
+  <div class="row"><label><span data-t="fromAyah"></span><input id="rA" type="number" min="1" inputmode="numeric"></label><label><span data-t="toAyah"></span><input id="rB" type="number" min="1" inputmode="numeric"></label></div>
+  <div class="row"><label><span data-t="times"></span><select id="rN"><option value="0">∞</option><option>2</option><option>3</option><option>5</option><option>7</option><option>10</option><option>20</option></select></label></div>
+  <div class="row"><button id="rStart" class="primary" data-t="start"></button><button id="rStop" data-t="stopRepeat"></button></div>
+</dialog>
+
+<dialog id="dTafsir" class="panel sheet">
+  <header><h2 id="tRef"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <div class="scroll"><p id="tText" class="quran" lang="ar" dir="rtl"></p><h3 data-t="muyassar"></h3><p id="tAr" lang="ar" dir="rtl"></p><h3 id="tName"></h3><p id="tEn"></p><p id="tNotes" class="foot"></p><button id="tLang" class="wide" data-t="pickTranslation"></button><small id="tSource"></small><p class="note" data-t="meanings"></p></div>
+</dialog>
+
+<dialog id="dSettings" class="panel side">
+  <header><h2 data-t="settings"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <div class="scroll">
+    <div class="row chips" id="themes"><button data-theme="light" data-t="light"></button><button data-theme="sepia" data-t="sepia"></button><button data-theme="night" data-t="nightMode"></button></div>
+    <div class="row chips" id="langs"><button data-lang="ar" lang="ar">العربية</button><button data-lang="en" lang="en">English</button></div>
+    <label class="opt"><span data-t="turn3d"></span><input type="checkbox" role="switch" id="sTurn"></label>
+    <label class="opt"><span data-t="startClosed"></span><input type="checkbox" role="switch" id="sClosed"></label>
+    <label class="opt" data-needs="tajweed"><span data-t="tajweed"></span><input type="checkbox" role="switch" id="sTajweed"></label>
+    <div id="legend" class="legend" hidden></div>
+    <label class="opt"><span data-t="awake"></span><input type="checkbox" role="switch" id="sAwake"></label>
+    <label class="opt" data-needs="sound"><span data-t="speed"></span><select id="sSpeed"><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></label>
+    <label class="opt" data-needs="sound"><span data-t="sleep"></span><select id="sSleep"><option value="0" data-t="off"></option><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="60">60</option></select></label>
+    <label class="opt"><span data-t="goal"></span><select id="sGoal"><option value="0" data-t="off"></option><option>2</option><option>4</option><option>5</option><option>10</option><option>20</option></select></label>
+    <p id="goalText" class="note" hidden></p>
+    <div class="opt"><span data-t="zoom"></span><span class="pair"><button class="icon" id="zOut" data-label="zoomOut">−</button><button class="icon" id="zIn" data-label="zoomIn">+</button></span></div>
+    <label class="opt"><span data-t="translation"></span><select id="sTr"></select></label>
+    <button id="closeBook" class="wide" data-t="closeMushaf"></button>
+    <h3 data-t="offTitle"></h3>
+    <ul id="offList" class="offlist"></ul>
+    <button id="offline" data-needs="net" class="wide" data-t="offline"></button>
+    <button id="install" class="wide" data-t="install" hidden></button>
+    <p id="iosHint" class="note" data-t="iosHint" hidden></p>
+    <h3 data-t="about"></h3>
+    <p class="author" data-t="createdBy"></p>
+    <p data-t="aboutText"></p>
+    <h3 data-t="sources"></h3>
+    <ul id="credits" class="credits"></ul>
+    <p class="note" data-t="verify"></p>
+    <button class="wide notice" data-t="notice" aria-haspopup="dialog"></button>
+    <p class="note" id="ver"></p>
+  </div>
+</dialog>
+
+<dialog id="dNotice" class="panel sheet tall">
+  <header><h2 data-t="notice"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <div class="scroll"><h3 data-t="noticeApp"></h3><ul id="nApp" class="credits"></ul><h3 data-t="noticeSources"></h3><ul id="nSources" class="credits"></ul></div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="splash"><img src="icons/192.png" alt="" width="96" height="96"><p id="splashText">بسم الله</p></div>
+
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+<symbol id="i-net" viewBox="0 0 24 24"><path d="M3 9.500a13 13 0 0 1 18 0M6.500 13a8 8 0 0 1 11 0M10 16.500a3 3 0 0 1 4 0M12 19.500v.01"/></symbol>
+<symbol id="i-nonet" viewBox="0 0 24 24"><path d="M3 9.500a13 13 0 0 1 18 0M6.500 13a8 8 0 0 1 11 0M10 16.500a3 3 0 0 1 4 0M12 19.500v.01M4 21 20 3"/></symbol>
+<symbol id="i-mark" viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 20 20 4"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.500z"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.500" cy="7" r="2.500"/><circle cx="8.500" cy="17" r="2.500"/></symbol>
+<symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path class="f" d="M8 5v14l11-7z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path class="f" d="M7 5h3.500v14H7zm6.500 0H17v14h-3.500z"/></symbol>
+<symbol id="i-ff" viewBox="0 0 24 24"><path class="f" d="M6 6v12l9-6zm10 0h2v12h-2z"/></symbol>
+<symbol id="i-loop" viewBox="0 0 24 24"><path d="M5 11V9a3 3 0 0 1 3-3h10m-3-3 3 3-3 3M19 13v2a3 3 0 0 1-3 3H6m3 3-3-3 3-3"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-2-1.500-5-2-8-1.500v13c3-.5 6 0 8 1.500 2-1.500 5-2 8-1.500v-13C17 4 14 4.500 12 6zm0 0v13"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="1.500"/><path d="M5 16V4h11"/></symbol>
+<symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+</defs></svg>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
