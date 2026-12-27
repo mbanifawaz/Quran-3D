@@ -43,6 +43,7 @@ The last page and the bookmarks are kept on the device, so the address stays cle
 | Open the mushaf | tap | click, Enter |
 | Next / previous page | swipe right / left | ← / →, wheel, drag |
 | Ayah menu | tap an ayah | click |
+| Cinematic recitation | film button, tap to stop | film button or M, click or Esc to stop, Space pauses |
 | Zoom | pinch | Ctrl + wheel, + − 0 |
 | Turn the view | two fingers together | right-button drag, double-click resets |
 | Play | button | Space |
@@ -50,6 +51,12 @@ The last page and the bookmarks are kept on the device, so the address stays cle
 | Also | tap a margin hides the bars | V view, N night, B bookmark, L repeat, H bars, F full screen, C close, / search |
 
 The closed mushaf shows the credits in a scrolling frame; hovering or holding it pauses the scroll. The list is `CREDITS` in `js/i18n.js`.
+
+## Quality and speed
+
+Every device starts at its best quality. Behind the loading screen the app times the graphics card and, only if it is slow, draws
+moving pictures with fewer pixels (`LEVELS` in `js/book.js`). While reading it keeps watching: lower when movement lags, higher again when it is smooth.
+A still page is always drawn at full resolution.
 
 ## Disclaimer
 

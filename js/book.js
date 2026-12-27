@@ -13,6 +13,10 @@ const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const ease = t => t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2;
 const isRight = n => n % 2 === 1;
 const rightOf = n => isRight(n) ? n : n - 1;   // right-hand page of the spread that holds n
+// Picture quality while moving, best first: share of the pixels, and the size of the shadow map.
+const LEVELS = [[1, 4096], [0.7, 2048], [0.45, 1024], [0.28, 1024], [0.16, 512]].map(([pixels, shadow]) => ({ pixels, shadow }));
+const GLIDE = { x: 1.5, z: 1.3, zoom: 1.2, pitch: 1, yaw: 1, half: 2 };   // how quickly the cinematic camera follows
+const SLOW = 32, QUICK = 20;                    // milliseconds for one picture at the start test. A resting graphics card is timed slower than it is
 
 export class Book extends EventTarget {
   /** draw(canvas, pageNumber) → Promise<art>, the boxes of the words of that page. */
@@ -25,6 +29,7 @@ export class Book extends EventTarget {
     this.goal = { x: 0, z: 0, zoom: 1, pitch: 0, yaw: 0, half: 1 }; this.view = null;
     this.insets = { top: 0, bottom: 0 };
     this.turn = null; this.dirty = true;
+    this.level = this.run = this.moved = 0; this.low = this.fixed = false; this.skip = 4; this.dpr = 1;
 
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
@@ -48,6 +53,7 @@ export class Book extends EventTarget {
     canvas.addEventListener('webglcontextrestored', () => { this.relight(); this.shadows = true; this.redraw(); });
     canvas.addEventListener('webglcontextlost', e => e.preventDefault());
     this.input();
+    document.addEventListener('visibilitychange', () => { this.skip = 3; });   // the time spent away is not lag
     this.last = 0; this.awake = performance.now();
     for (const type of ['pointermove', 'pointerdown', 'keydown', 'focus']) addEventListener(type, () => { this.awake = performance.now(); }, { passive: true });
     this.addEventListener('closed', () => { this.awake = performance.now(); });
@@ -196,7 +202,7 @@ export class Book extends EventTarget {
   fitTextures() {
     if (!this.h) return false;
     const half = this.goal.half; this.goal.half = this.isSingle ? 0.515 : 1.06; const unit = this.unit; this.goal.half = half;
-    const need = unit * this.goal.zoom * this.renderer.getPixelRatio() * 1.2;
+    const need = unit * this.goal.zoom * this.dpr * 1.2;
     const sizes = [768, 1024, 1280, 1536, ...(this.phone ? [] : [2048, 2560])].filter(v => v <= this.renderer.capabilities.maxTextureSize / ASPECT);
     const w = sizes.find(v => v >= need) ?? sizes.at(-1);
     if (w === this.scratch.width) return false;
@@ -242,7 +248,7 @@ export class Book extends EventTarget {
           if (!e) { const w = this.wanted(); e = this.pool.find(e => !w.includes(e.page)); }
           if (!e) break;
           this.arts.delete(e.page);
-          e.page = n; e.stale = false; e.t.needsUpdate = true; this.renderer.initTexture(e.t);
+          e.page = n; e.stale = false; e.t.needsUpdate = true; this.renderer.initTexture(e.t); this.skip = 1;
           this.arts.set(n, art);
           this.refresh();
           this.dispatchEvent(new CustomEvent('drawn', { detail: n }));
@@ -400,8 +406,8 @@ export class Book extends EventTarget {
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
-    const dpr = Math.min(devicePixelRatio, this.phone ? 3 : 2, Math.sqrt((this.phone ? 4.2e6 : 8e6) / (w * h)));
-    this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false);
+    const dpr = this.dpr = Math.min(devicePixelRatio, this.phone ? 3 : 2, Math.sqrt((this.phone ? 4.2e6 : 8e6) / (w * h)));
+    this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false); this.low = false; this.skip = 2;
     this.w = w; this.h = h; this.camera.aspect = w / h;
     const was = this.isSingle; this.isSingle = w / h < 1;
     this.tall = !this.isSingle && h < 520;          // short landscape screens fit the width and scroll
@@ -409,13 +415,14 @@ export class Book extends EventTarget {
     this.aim();
     if (this.tall && !this.wasTall) this.goal.z = -9;
     this.wasTall = this.tall; this.limit();
-    this.view = { ...this.goal };
+    if (!this.cinema || !this.view) this.view = { ...this.goal };
     this.placeCamera(); this.invalidate(); this.fitTextures(); this.pump();
   }
   setView3d(on) { this.view3d = on; this.orbit = { pitch: 0, yaw: 0 }; this.setZoom(1); this.aim(); this.invalidate(); }
   /** Where the camera should be for the present state. */
   aim() {
     const g = this.goal, cl = this.closed;
+    if (this.cinema && !cl) { this.film(); return; }
     if (cl) { g.x = -0.5; g.z = 0; g.zoom = 1; }
     else if (!(g.zoom > 1.01) || this.isSingle) g.x = this.turn?.x0 !== undefined ? g.x : this.restX(this.page);
     g.half = cl ? (this.isSingle ? 0.68 : 0.85) : this.isSingle ? 0.515 : 1.06;
@@ -423,6 +430,41 @@ export class Book extends EventTarget {
     const k = cl ? 1 : clamp(1 - (g.zoom - 1) * 1.4, 0, 1);      // close up, look straight at the text
     g.pitch = clamp((base + this.orbit.pitch + (flat && !cl ? 0 : this.lean.pitch)) * k, 0.005, 1.15);
     g.yaw = ((cl ? 0.26 : 0) + this.orbit.yaw + (flat && !cl ? 0 : this.lean.yaw)) * k;
+  }
+  /** Cinematic view: the camera glides close over the page after the recited words, and steps back while a page turns. */
+  setCinema(on) {
+    if (this.cinema === on) return;
+    this.cinema = on; this.shot = null; this.orbit = { pitch: 0, yaw: 0 }; this.lean = { pitch: 0, yaw: 0 };
+    if (!on) { this.setZoom(1); return; }
+    this.aim(); this.invalidate(); if (this.fitTextures()) this.pump();
+  }
+  film() {
+    const g = this.goal, T = this.turn, s = (this.reel ?? 0), still = this.calm || this.level > 2;   // a slow device rests between words, and is sharp then
+    g.half = this.isSingle ? 0.515 : 1.06;
+    g.pitch = still ? 0.2 : 0.4 + 0.07 * Math.sin(s / 7); g.yaw = still ? 0 : 0.1 * Math.sin(s / 11);
+    if (T) { g.zoom = 1; g.z = 0; if (T.x0 === undefined) g.x = this.restX(this.page); return; }
+    const at = this.shot && this.place(this.shot);
+    g.zoom = clamp(this.w / this.unit / (this.isSingle ? 0.68 : 1.15), 1, 3.5);
+    const middle = this.shot?.x0 ?? (isRight(this.page) ? 0 : -1);
+    g.x = mix(middle + 0.5, at?.x ?? middle + 0.5, this.isSingle ? 0.78 : 0.6); g.z = clamp(at?.z ?? -H / 4, -H * 0.42, H * 0.42);
+  }
+  /** Where a word is on the open pages. Without word timings, the share of the ayah that has been recited. */
+  place(shot) {
+    const { s, a, word, part } = shot;
+    for (const slot of [this.slots.left, this.slots.right]) {
+      const art = this.arts.get(slot.page); if (!art || !slot.mesh.visible) continue;
+      if (shot.art === art) return shot.at;
+      const all = boxes(art, w => w.s === s && w.a === a), b = word ? boxes(art, w => w.s === s && w.a === a && w.w === word) : all;
+      if (!b.length) continue;
+      let row = b[0], x = (row[0] + row[2]) / 2;
+      if (!word) {                                        // walk along the lines of the ayah, right to left
+        let left = part * b.reduce((n, r) => n + r[2] - r[0], 0);
+        row = b.find(r => (left -= r[2] - r[0]) <= 0) ?? b.at(-1); x = clamp(row[0] - Math.min(0, left), row[0], row[2]);
+      }
+      shot.art = art; shot.x0 = slot.back ? 0 : -1;
+      return shot.at = { x: shot.x0 + x, z: ((row[1] + row[3]) / 2 - 0.5) * H };
+    }
+    return null;
   }
   /** Distance at which the book just fits between the bars. */
   distance(v) {
@@ -438,7 +480,7 @@ export class Book extends EventTarget {
   }
   get unit() { return this.h ? this.h / (2 * Math.tan(this.camera.fov * Math.PI / 360) * this.distance(this.goal)) : 0; }
   limit() {
-    if (this.closed) return;
+    if (this.closed || this.cinema) return;
     const g = this.goal, u = this.unit * g.zoom, freeH = (this.h - this.insets.top - this.insets.bottom) / u, freeW = this.w / u;
     const z = g.zoom > 1.01 || this.tall ? Math.max(0, (H + (this.tall ? 0.2 : 0.05) - freeH) / 2) : 0; g.z = clamp(g.z, -z, z);
     if (g.zoom > 1.01) {
@@ -469,9 +511,70 @@ export class Book extends EventTarget {
     c.setViewOffset(this.w, this.h, 0, this.closed ? 0 : (this.insets.bottom - this.insets.top) / 2, this.w, this.h);
   }
   invalidate() { this.dirty = true; }
+
+  // ---------- speed ----------
+  // Always starts at the best quality. When movement really lags, only the moving picture is lowered: a still page is
+  // drawn at full resolution again, so the text stays sharp.
+  measure(gap) {
+    if (this.skip > 0) { this.skip--; return; }        // a page was just drawn or the size changed: not the usual speed
+    if (gap > 3000 || document.hidden) return;
+    const g = this.gaps ??= []; g.push(gap);
+    if (g.length < 24 && !(g.length >= 3 && g.reduce((a, b) => a + b) > 700)) return;
+    const usual = g.sort((a, b) => a - b)[g.length >> 1]; this.gaps = [];
+    if (this.level === 0) this.before = usual;
+    if (usual < 25) {                                   // 40 pictures a second or more
+      this.slowOnce = false;
+      // Smooth for a while: the device may only have been busy, so try a better picture. A level that lagged twice is left alone.
+      this.smooth = usual < 19 ? (this.smooth ?? 0) + 1 : 0;
+      if (this.level > (this.floor ?? 0) && this.smooth >= 8) { this.raised = this.level - 1; this.setLevel(this.raised); }
+      return;
+    }
+    if (this.raised === this.level) this.floor = this.level + 1;
+    if (usual < 60 && !this.slowOnce) { this.slowOnce = true; return; }   // a little slow: only when it lasts
+    this.slowOnce = false;
+    if (this.level < LEVELS.length - 1) this.setLevel(Math.min(LEVELS.length - 1, this.level + (usual > 150 ? 4 : usual > 60 ? 2 : 1)));
+    else if (this.before && usual > this.before * 0.85) { this.setLevel(0); this.fixed = true; }   // lowering did not help, so keep the best
+  }
+  /**
+   * Finds the right quality behind the loading screen, before anything is seen: draws the mushaf and times the graphics
+   * card, going down until a picture is quick enough for smooth movement. The best of a few tries counts, so other work
+   * at the start is not taken for a slow device.
+   */
+  async test() {
+    if (!this.w) return;
+    const r = this.renderer, gl = r.getContext(), pixel = new Uint8Array(4);
+    const time = () => {
+      const t = performance.now(); r.shadowMap.needsUpdate = true; r.render(this.scene, this.camera);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);      // waits until the picture is really finished
+      return performance.now() - t;
+    };
+    const rest = () => new Promise(done => setTimeout(done));
+    this.testing = true;
+    try {
+      this.placeCamera(); time();                                       // the first one also prepares the graphics card
+      const end = performance.now() + 2500;
+      for (;;) {
+        let ms = Infinity;
+        for (let i = 0; i < 5 && ms > SLOW && !(i > 1 && ms > SLOW * 3); i++) { await rest(); ms = Math.min(ms, time()); }
+        if (ms <= SLOW || this.level === LEVELS.length - 1) break;
+        const want = LEVELS[this.level].pixels * QUICK / ms, next = LEVELS.findIndex(l => l.pixels <= want);
+        this.setLevel(Math.max(this.level + 1, next < 0 ? LEVELS.length - 1 : next));
+        if (this.level === LEVELS.length - 1 || performance.now() > end) break;
+        time();
+      }
+    } finally { this.testing = false; this.gaps = []; this.skip = 4; this.invalidate(); }
+  }
+  setLevel(n) {
+    this.level = n; this.gaps = []; this.skip = 2; this.smooth = 0;
+    const { shadow } = this.key; this.shadowSize ??= shadow.mapSize.x;
+    shadow.mapSize.setScalar(Math.min(this.shadowSize, LEVELS[n].shadow)); shadow.map?.dispose(); shadow.map = null; this.shadows = true;
+    this.resolution(n > 0);
+  }
+  resolution(low) { this.low = low; this.renderer.setPixelRatio(this.dpr * (low ? Math.sqrt(LEVELS[this.level].pixels) : 1)); }
+
   frame(now) {
-    const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
-    if (!this.view) return;
+    const gap = now - this.last, dt = Math.min(this.level ? 0.25 : 0.05, gap / 1000); this.last = now;
+    if (!this.view || this.testing) return;
     const T = this.turn;
     if (T?.auto) {
       T.clock = (T.clock ?? 0) + dt / T.time;
@@ -484,14 +587,26 @@ export class Book extends EventTarget {
     if (this.closed && !T && !this.calm && now - this.awake < 12000 && !document.querySelector('dialog[open]')) {
       this.sway = (this.sway ?? 0) + dt; this.lean.yaw = 0.09 * Math.sin(this.sway / 2.6); this.aim(); this.dirty = true;
     }
+    if (this.cinema && !this.closed) { this.reel = (this.reel ?? 0) + dt; this.film(); }
     const v = this.view, g = this.goal, slow = T && T.x0 === undefined || this.closed ? 3.2 : 0;
     for (const a in v) {
-      const d = g[a] - v[a], k = 1 - Math.exp(-dt * (slow || (a === 'pitch' || a === 'yaw' || a === 'half' ? 6 : 16)));
+      const d = g[a] - v[a], k = 1 - Math.exp(-dt * (slow || (this.cinema && !(T && a === 'x') ? GLIDE[a] : 0) || (a === 'pitch' || a === 'yaw' || a === 'half' ? 6 : 16)));
       if (Math.abs(d) > 1e-4) { v[a] += d * k; this.dirty = true; } else v[a] = g[a];
     }
-    if (!this.dirty || !this.w) return;
+    if (!this.w) return;
+    if (this.dirty) {
+      this.run++; this.moved = now;
+      if (this.run > 1) {                                // several pictures in a row: something is moving
+        if (!this.fixed) this.measure(gap);
+        if (this.level && !this.low) this.resolution(true);
+      }
+    } else {
+      this.run = 0;
+      if (!this.low || now - this.moved < 150) return;
+      this.resolution(false);                            // at rest: one picture at full resolution
+    }
     this.dirty = false; this.placeCamera();
-    if (this.shadows) { this.renderer.shadowMap.needsUpdate = true; this.shadows = false; }
+    if (this.shadows && (this.level < 2 || !this.low || this.run % 3 === 0)) { this.renderer.shadowMap.needsUpdate = true; this.shadows = false; }
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -586,7 +701,8 @@ export class Book extends EventTarget {
     this.dispatchEvent(new CustomEvent('tap', { detail: { word } }));
   }
   /** When the page is larger than the screen, bring a word or an ayah into view. */
-  reveal([s, a], word = 0) {
+  reveal([s, a], word = 0, part = 0) {
+    if (this.cinema) { this.shot = { s, a, word, part }; this.invalidate(); return; }
     if (this.closed || this.turn || !(this.tall || this.zoomed)) return;
     for (const slot of [this.slots.left, this.slots.right]) {
       const art = this.arts.get(slot.page), all = art && boxes(art, w => w.s === s && w.a === a), b = word && art ? boxes(art, w => w.s === s && w.a === a && w.w === word) : all;

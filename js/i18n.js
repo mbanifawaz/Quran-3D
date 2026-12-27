@@ -1,7 +1,7 @@
 export const T = {
   ar: {
     app: 'المصحف ثلاثي الأبعاد', closeMushaf: 'أغلق المصحف', continueAt: 'متابعة القراءة', view3d: 'عرض ثلاثي الأبعاد أو عرض القراءة', startClosed: 'ابدأ بالمصحف مغلقًا', search: 'بحث', bookmark: 'علامة على الصفحة', hifz: 'إخفاء النص للحفظ', night: 'الوضع الليلي', settings: 'الإعدادات', nextPage: 'الصفحة التالية', prevPage: 'الصفحة السابقة',
-    play: 'استماع', loop: 'تكرار', tafsir: 'التفسير', mark: 'علامة', copy: 'نسخ', close: 'إغلاق', nextAyah: 'الآية التالية', prevAyah: 'الآية السابقة', playPause: 'تشغيل أو إيقاف', repeat: 'التكرار', fullscreen: 'ملء الشاشة',
+    play: 'استماع', loop: 'تكرار', tafsir: 'التفسير', mark: 'علامة', copy: 'نسخ', close: 'إغلاق', nextAyah: 'الآية التالية', prevAyah: 'الآية السابقة', playPause: 'تشغيل أو إيقاف', repeat: 'التكرار', fullscreen: 'ملء الشاشة', cinema: 'تلاوة سينمائية', cineStop: 'اضغط في أي مكان للإيقاف',
     index: 'الفهرس', surahs: 'السور', juzs: 'الأجزاء', marks: 'العلامات', searchHint: 'سورة، أو كلمة، أو صفحة، أو 2:255', reciters: 'القرّاء', reciterHint: 'ابحث عن قارئ',
     repeatTitle: 'تكرار للحفظ', thisAyah: 'الآية', thisPage: 'الصفحة', thisSurah: 'السورة', surah: 'السورة', fromAyah: 'من آية', toAyah: 'إلى آية', times: 'عدد المرات', start: 'ابدأ', stopRepeat: 'إيقاف التكرار',
     muyassar: 'التفسير الميسر', pickTranslation: 'اختيار ترجمة أخرى', translation: 'الترجمة', trSource: 'المصدر: موسوعة القرآن الكريم QuranEnc.com', version: 'الإصدار', noTranslation: 'بلا ترجمة', loading: 'جارٍ التحميل…', needNet: 'يحتاج إلى اتصال بالإنترنت',
@@ -14,7 +14,7 @@ export const T = {
   },
   en: {
     app: '3D Quran', closeMushaf: 'Close the mushaf', continueAt: 'Continue reading', view3d: '3D view or reading view', startClosed: 'Start with the mushaf closed', search: 'Search', bookmark: 'Bookmark page', hifz: 'Hide text to memorise', night: 'Night mode', settings: 'Settings', nextPage: 'Next page', prevPage: 'Previous page',
-    play: 'Play', loop: 'Loop', tafsir: 'Tafsir', mark: 'Bookmark', copy: 'Copy', close: 'Close', nextAyah: 'Next ayah', prevAyah: 'Previous ayah', playPause: 'Play or pause', repeat: 'Repeat', fullscreen: 'Full screen',
+    play: 'Play', loop: 'Loop', tafsir: 'Tafsir', mark: 'Bookmark', copy: 'Copy', close: 'Close', nextAyah: 'Next ayah', prevAyah: 'Previous ayah', playPause: 'Play or pause', repeat: 'Repeat', fullscreen: 'Full screen', cinema: 'Cinematic recitation', cineStop: 'Tap anywhere to stop',
     index: 'Index', surahs: 'Surahs', juzs: 'Juz', marks: 'Bookmarks', searchHint: 'Surah, Arabic word, page, or 2:255', reciters: 'Reciters', reciterHint: 'Find a reciter',
     repeatTitle: 'Repeat to memorise', thisAyah: 'Ayah', thisPage: 'Page', thisSurah: 'Surah', surah: 'Surah', fromAyah: 'From ayah', toAyah: 'To ayah', times: 'Times', start: 'Start', stopRepeat: 'Stop repeating',
     muyassar: 'Tafsir al-Muyassar', pickTranslation: 'Choose another translation', translation: 'Translation', trSource: 'Source: QuranEnc.com', version: 'Version', noTranslation: 'No translation', loading: 'Loading…', needNet: 'Needs an internet connection',

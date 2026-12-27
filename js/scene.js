@@ -135,5 +135,5 @@ export function buildScene(scene, renderer, H, phone) {
     for (let j = 0; j < 2; j++) for (let i = 0; i <= 14; i++) { const s = i / 14; p.setXYZ(j * 15 + i, 0.001 + bulge * Math.sin(Math.PI * s) ** 0.7, 0.002 + (h - 0.004) * s, (j - 0.5) * CH); }
     p.needsUpdate = true; spineGeo.computeVertexNormals();
   }
-  return { setCover, relight, lining: lining.material };
+  return { setCover, relight, key, lining: lining.material };
 }

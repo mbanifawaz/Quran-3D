@@ -349,6 +349,7 @@ function onState() {
   $('playPause').classList.toggle('busy', player.loading);
   $('openRepeat').setAttribute('aria-pressed', !!player.repeat);
   updateFollow(); keepAwake();
+  if (!player.now) stopCinema();                         // the end of the Quran
 }
 function fillRepeat(s, a, b) { $('rS').value = s; $('rA').value = a; $('rB').value = b; $('rA').max = $('rB').max = surah(s).ayahCount; }
 function openRepeat() {
@@ -356,6 +357,38 @@ function openRepeat() {
   $('rS').replaceChildren(...quran.atlas.surahs().map(s => { const o = el('option', '', `${num(s.number)}. ${lang === 'ar' ? s.arabic : s.latin}`); o.value = s.number; return o; }));
   const [s, a] = selected ?? player.now ?? here(); fillRepeat(s, a, a); open($('dRepeat'));
 }
+// ---------- cinematic recitation ----------
+// Uses the chosen reciter, speed and look. Starts at the chosen ayah, the one being recited, or the top of the page.
+let wentFull = false;
+function startCinema() {
+  if (noSound()) { toast(t('needNet')); return; }
+  if (book.cinema) return;
+  const from = selected ?? player.now ?? here();
+  following = true; select(null);
+  if (!(player.playing && player.now)) { if (player.now && String(player.now) === String(from) && !book.closed) player.resume(); else player.play(...from); }
+  book.setCinema(true); document.body.classList.add('cinema'); $('cineStop').hidden = false; $('cineStop').focus();
+  if (book.closed) book.open();
+  onAyah();
+  const root = document.documentElement;
+  if (root.requestFullscreen && !document.fullscreenElement && !standalone) root.requestFullscreen({ navigationUI: 'hide' }).then(() => { if (book.cinema) wentFull = true; else document.exitFullscreen(); }).catch(() => {});
+}
+function stopCinema() {
+  if (!book?.cinema) return;
+  book.setCinema(false); document.body.classList.remove('cinema', 'bare'); $('cineStop').hidden = true;
+  if (player.playing) player.pause();
+  if (wentFull && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  wentFull = false; if (!book.closed) focusBar();
+}
+/** Recitations without word timings: the camera moves along the ayah with the sound. */
+function driftCinema() {
+  const el = player.audio, tr = player.track;
+  if (!book.cinema || !player.now || !tr || player.word) return;
+  const row = tr.whole ? tr.ayahs.findLast(r => r[0] === player.now[1]) : [0, 0, el.duration * 1000];
+  if (!row || player.reached || (tr.whole && player.wordsOf(tr, player.now[1]).length)) return;
+  const part = (el.currentTime * 1000 - row[1]) / (row[2] - row[1]);
+  if (part >= 0 && part <= 1 && (tr.whole || tr.a === player.now[1])) book.reveal(player.now, 0, part);
+}
+
 function startRepeat(from, to, times) { following = true; select(null); player.setRepeat(from, to, times); player.play(...from); }
 
 let wake;
@@ -370,7 +403,7 @@ async function keepAwake() {
   if (document.hidden || !store.get('keepAwake')) { wake?.release(); wake = null; }
 }
 let sleepTimer;
-function setSleep(min) { clearTimeout(sleepTimer); if (+min) sleepTimer = setTimeout(() => { if (player.playing) { player.pause(); toast(t('slept')); } $('sSleep').value = 0; }, min * 60000); }
+function setSleep(min) { clearTimeout(sleepTimer); if (+min) sleepTimer = setTimeout(() => { if (player.playing) { stopCinema(); player.pause(); toast(t('slept')); } $('sSleep').value = 0; }, min * 60000); }
 
 let tajweedTurn = 0;
 async function setTajweed(on, quiet = false) {
@@ -499,7 +532,7 @@ function wire() {
   };
   $('playPause').onclick = playPause; $('nextAyah').onclick = () => { following = true; player.skip(1); }; $('prevAyah').onclick = () => { following = true; player.skip(-1); };
   $('openReciters').onclick = () => { $('rq').value = ''; open($('dReciters')); renderReciters(); };
-  $('openRepeat').onclick = openRepeat;
+  $('openRepeat').onclick = openRepeat; $('cinema').onclick = $('coverCinema').onclick = startCinema; $('cineStop').onclick = stopCinema;
   $('rS').onchange = () => fillRepeat($('rS').value, 1, surah(+$('rS').value).ayahCount);
   for (const b of document.querySelectorAll('[data-range]')) b.onclick = () => {
     const [s, a] = selected ?? player.now ?? here();
@@ -534,15 +567,20 @@ function wire() {
     if (document.querySelector('dialog[open]') || /INPUT|SELECT/.test(e.target.tagName)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openIndex(true); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (book.cinema) {   // Enter presses the button that covers the screen
+      const c = { ' ': playPause, Escape: stopCinema, ArrowDown: () => player.skip(1), ArrowLeft: () => player.skip(1), ArrowUp: () => player.skip(-1), ArrowRight: () => player.skip(-1) }[e.key] ?? (e.code === 'KeyM' && stopCinema);
+      if (c) { e.preventDefault(); c(); }
+      return;
+    }
     const onButton = e.target.closest?.('button,a');
     if (book.closed) {   // the cover: open, look up, night, full screen
       if ((e.key === ' ' || e.key === 'Enter') && !onButton) { e.preventDefault(); book.open(); return; }
-      if (!['ArrowLeft', 'PageDown', 'Home', 'End', '/'].includes(e.key) && !['KeyC', 'KeyN', 'KeyF'].includes(e.code)) return;
+      if (!['ArrowLeft', 'PageDown', 'Home', 'End', '/'].includes(e.key) && !['KeyC', 'KeyN', 'KeyF', 'KeyM'].includes(e.code)) return;
     }
     const k = {
       ArrowLeft: () => userStep(1), PageDown: () => userStep(1), ArrowRight: () => userStep(-1), PageUp: () => userStep(-1), Home: () => userGo(1), End: () => userGo(604),
       ArrowDown: () => stepAyah(1), ArrowUp: () => stepAyah(-1), Escape: () => { select(null); document.body.classList.remove('bare'); }, '/': () => openIndex(true), '+': () => book.setZoom(book.goal.zoom * 1.3), '=': () => book.setZoom(book.goal.zoom * 1.3), '-': () => book.setZoom(book.goal.zoom / 1.3), 0: () => book.setZoom(1),
-    }[e.key] ?? { KeyN: () => $('night').click(), KeyB: () => $('bookmark').click(), KeyL: openRepeat, KeyH: () => document.body.classList.toggle('bare'), KeyF: () => $('full').click(), KeyV: () => $('view3d').click(), KeyC: () => book.closed ? book.open() : book.close() }[e.code];
+    }[e.key] ?? { KeyN: () => $('night').click(), KeyB: () => $('bookmark').click(), KeyL: openRepeat, KeyM: startCinema, KeyH: () => document.body.classList.toggle('bare'), KeyF: () => $('full').click(), KeyV: () => $('view3d').click(), KeyC: () => book.closed ? book.open() : book.close() }[e.code];
     if (e.key === ' ' && !onButton) { e.preventDefault(); playPause(); } else if (k) { e.preventDefault(); k(); }
   });
 }
@@ -580,12 +618,15 @@ async function start() {
   });
   $('book').addEventListener('pointerdown', () => { if (player.playing) following = false; });
   player.addEventListener('ayah', onAyah); player.addEventListener('word', onWord); player.addEventListener('state', onState); player.addEventListener('state', soundState);
-  player.addEventListener('failed', () => toast(t('audioError'))); player.addEventListener('repeatdone', () => toast(t('repeatDone')));
+  player.addEventListener('failed', () => { stopCinema(); toast(t('audioError')); }); player.addEventListener('repeatdone', () => { stopCinema(); toast(t('repeatDone')); });
+  player.audio.addEventListener('timeupdate', driftCinema); book.addEventListener('closing', stopCinema);
+  document.addEventListener('fullscreenchange', () => { if (wentFull && !document.fullscreenElement) stopCinema(); });   // Esc or Back left the full screen
   player.addEventListener('fallback', e => { if (!player.told) { player.told = true; toast(t(e.detail.sameReciter ? 'fallbackSame' : 'fallbackOther')); } });
   wire(); onPage(); loadReciters(); covered(book.closed);
   if (store.get('tajweed') && !net.online()) setTajweed(true, true);   // online, netState() has asked already
   const gone = () => $('splash').classList.add('gone');
-  if (book.closed) requestAnimationFrame(() => requestAnimationFrame(gone)); else { book.addEventListener('drawn', gone, { once: true }); setTimeout(gone, 6000); }
+  const drawn = book.closed ? null : new Promise(r => { book.addEventListener('drawn', r, { once: true }); setTimeout(r, 6000); });
+  Promise.all([book.test(), drawn]).then(gone);
   if (net.online()) quran.checkForUpdate().then(v => { if (v) book.redraw(); }).catch(() => {});
   worker();
   // For checks from the browser console.
