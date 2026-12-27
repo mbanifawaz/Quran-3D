@@ -540,7 +540,7 @@ export class Book extends EventTarget {
    * card, going down until a picture is quick enough for smooth movement. The best of a few tries counts, so other work
    * at the start is not taken for a slow device.
    */
-  async test() {
+  async test(step = () => {}) {
     if (!this.w) return;
     const r = this.renderer, gl = r.getContext(), pixel = new Uint8Array(4);
     const time = () => {
@@ -551,7 +551,7 @@ export class Book extends EventTarget {
     const rest = () => new Promise(done => setTimeout(done));
     this.testing = true;
     try {
-      this.placeCamera(); time();                                       // the first one also prepares the graphics card
+      this.placeCamera(); time(); await step(0.4);                      // the first one also prepares the graphics card
       const end = performance.now() + 2500;
       for (;;) {
         let ms = Infinity;
@@ -560,7 +560,7 @@ export class Book extends EventTarget {
         const want = LEVELS[this.level].pixels * QUICK / ms, next = LEVELS.findIndex(l => l.pixels <= want);
         this.setLevel(Math.max(this.level + 1, next < 0 ? LEVELS.length - 1 : next));
         if (this.level === LEVELS.length - 1 || performance.now() > end) break;
-        time();
+        time(); await step(0.4 + 0.5 * this.level / LEVELS.length);
       }
     } finally { this.testing = false; this.gaps = []; this.skip = 4; this.invalidate(); }
   }
@@ -612,11 +612,12 @@ export class Book extends EventTarget {
 
   // ---------- touch and mouse ----------
   input() {
+    const moved = () => this.dispatchEvent(new CustomEvent('moved'));
     const el = this.canvas, pts = new Map(); let start = null, pinch = null;
     el.style.touchAction = 'none';
     el.addEventListener('pointerdown', e => {
       if (e.button === 1) return;
-      el.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+      el.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); this.touched = true;
       if (pts.size === 1) {
         if (this.turn) { if (this.turn.kind === 'flip' || this.turn.kind === 'pan') this.finish(); else { this.turn.time = 0.5; this.turn.from = this.turn.p; this.turn.clock = 0; } }
         // The screen edge belongs to the system's back gesture.
@@ -662,22 +663,25 @@ export class Book extends EventTarget {
     });
     const up = e => {
       if (!pts.delete(e.pointerId)) return;
+      this.touched = pts.size > 0;
       if (pinch) { if (pts.size < 2) pinch = null; return; }
       if (!start) return;
       const s = start; start = null;
       const dx = e.clientX - s.x;
+      if (s.mode === 'pan') moved();
       if (s.mode === 'turn' && this.turn) {
         const a = s.trail[0], b = s.trail.at(-1), v = a && b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) * this.turn.dir : 0;
-        this.release(e.type !== 'pointercancel' && (v > 0.35 || (this.turn.p > 0.2 && v > -0.2)));
-      } else if (s.mode === 'swipe' && Math.abs(dx) > 40 && e.type !== 'pointercancel') this.step(dx > 0 ? 1 : -1);
+        const go = e.type !== 'pointercancel' && (v > 0.35 || (this.turn.p > 0.2 && v > -0.2));
+        this.release(go); if (go) moved();
+      } else if (s.mode === 'swipe' && Math.abs(dx) > 40 && e.type !== 'pointercancel') { this.step(dx > 0 ? 1 : -1); moved(); }
       else if (!s.mode && e.type === 'pointerup' && e.timeStamp - s.t < 600) this.tap(e.clientX, e.clientY);
     };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     el.addEventListener('wheel', e => {
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) this.setZoom(this.goal.zoom * Math.exp(-e.deltaY * 0.004), e.clientX, e.clientY);
-      else if (this.zoomed || this.tall) this.pan(-e.deltaX, -e.deltaY);
-      else if (Math.abs(e.deltaY) > 4 && e.timeStamp - (this.wheelAt ?? 0) > 450) { this.wheelAt = e.timeStamp; this.step(e.deltaY > 0 ? 1 : -1); }
+      else if (this.zoomed || this.tall) { this.pan(-e.deltaX, -e.deltaY); moved(); }
+      else if (Math.abs(e.deltaY) > 4 && e.timeStamp - (this.wheelAt ?? 0) > 450) { this.wheelAt = e.timeStamp; this.step(e.deltaY > 0 ? 1 : -1); moved(); }
     }, { passive: false });
   }
   spread(pts) {
@@ -703,7 +707,7 @@ export class Book extends EventTarget {
   /** When the page is larger than the screen, bring a word or an ayah into view. */
   reveal([s, a], word = 0, part = 0) {
     if (this.cinema) { this.shot = { s, a, word, part }; this.invalidate(); return; }
-    if (this.closed || this.turn || !(this.tall || this.zoomed)) return;
+    if (this.closed || this.turn || this.touched || !(this.tall || this.zoomed)) return;   // never against the fingers
     for (const slot of [this.slots.left, this.slots.right]) {
       const art = this.arts.get(slot.page), all = art && boxes(art, w => w.s === s && w.a === a), b = word && art ? boxes(art, w => w.s === s && w.a === a && w.w === word) : all;
       if (!b?.length) continue;

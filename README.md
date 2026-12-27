@@ -58,6 +58,11 @@ Every device starts at its best quality. Behind the loading screen the app times
 moving pictures with fewer pixels (`LEVELS` in `js/book.js`). While reading it keeps watching: lower when movement lags, higher again when it is smooth.
 A still page is always drawn at full resolution.
 
+## Updates
+
+The app always runs its latest version, without asking. A new one is fetched in the background and takes over at a quiet moment: behind the loading
+screen, on the closed mushaf, or while the app is out of sight. Never during a recitation or a download, or while a panel is open.
+
 ## Disclaimer
 
 Shown in the app from the closed mushaf and from Settings; the text is `NOTICE` in `js/i18n.js`. An independent, unofficial work,

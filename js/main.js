@@ -9,7 +9,7 @@ import { T, CREDITS, NOTICE } from './i18n.js';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-let lang = store.get('lang'), theme = store.get('theme'), book, player, selected = null, following = true, hifz = false, shown = new Set(), scheme = null, reciterList = null;
+let lang = store.get('lang'), theme = store.get('theme'), book, player, selected = null, following = true, held = false, hifz = false, shown = new Set(), scheme = null, reciterList = null;
 const t = k => T[lang][k] ?? k;
 const num = n => lang === 'ar' ? String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]) : String(n);
 const arNum = n => String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
@@ -134,7 +134,7 @@ function userGo(n) { asked = null; following = !player.playing; book.go(n); }
 function userStep(d) { following = !player.playing; book.step(d); }
 function updateFollow() {
   const now = player?.now;
-  $('follow').hidden = !(now && player.playing && !following && !book.visiblePages().includes(quran.atlas.pageOf(...now)));
+  $('follow').hidden = !(now && player.playing && !following && !selected && (book.zoomed || book.tall || !book.visiblePages().includes(quran.atlas.pageOf(...now))));
 }
 
 // ---------- ayah selection, memorisation ----------
@@ -147,6 +147,8 @@ function marks() {
 }
 function select(a) {
   const inBar = !a && $('ayahBar').contains(document.activeElement);
+  // While an ayah is chosen the view stays with it; afterwards it goes back to the recitation.
+  if (a && player.playing && following) { held = true; following = false; } else if (!a && held) { held = false; following = true; }
   selected = a; $('ayahBar').hidden = !a;
   if (a) { $('ayahRef').textContent = refText(...a); book.reveal(a); placeBar(); $('follow').hidden = true; } else updateFollow();
   marks();
@@ -492,16 +494,34 @@ async function downloadMushaf() {
     downloading = false; await offlineList(); netState();
   } catch (e) { console.warn(e); downloading = false; b.textContent = t('offlineFail'); b.disabled = false; }
 }
+/**
+ * The app always runs its latest version. A new one is fetched in the background and takes over by itself at a quiet
+ * moment: behind the loading screen, on the closed mushaf, or while the app is out of sight.
+ */
+let fresh = null, stale = false, asleep = 0;
+const quiet = () => !player?.playing && !player?.loading && !downloading && !document.querySelector('dialog[open]')
+  && (!$('splash').classList.contains('gone') || document.hidden || (book.closed && !book.turn));
+function renew() {
+  if (!(stale || fresh) || !quiet()) return;
+  if (!stale) { fresh.postMessage('activate'); return; }        // answered by controllerchange
+  stale = false;
+  try { if (book && !book.closed) sessionStorage.setItem('quran3d.open', '1'); } catch { /* private mode */ }
+  location.reload();
+}
 function worker() {
   if (!('serviceWorker' in navigator)) return;
   let had = !!navigator.serviceWorker.controller;   // false only until the first install is in charge
+  navigator.serviceWorker.addEventListener('controllerchange', () => { fresh = null; if (had) { stale = true; renew(); } had = true; });
   navigator.serviceWorker.register('./sw.js').then(reg => {
-    const ready = w => toast(t('update'), t('reload'), () => w.postMessage('activate'), false, 15000);
-    if (reg.waiting && reg.active) ready(reg.waiting);
-    reg.addEventListener('updatefound', () => { const w = reg.installing, first = !reg.active; w?.addEventListener('statechange', () => { if (w.state === 'installed' && !first) ready(w); }); });
+    const found = () => { if (reg.waiting && reg.active) { fresh = reg.waiting; renew(); } };
+    found();
+    reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', found));
+    // An app that stays open looks again when it comes back into view.
+    asleep = Date.now();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && net.online() && Date.now() - asleep > 1200000) { asleep = Date.now(); reg.update().catch(() => {}); } });
   }).catch(e => console.warn('service worker', e));
-  let once = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !once) { once = true; location.reload(); } had = true; });
+  document.addEventListener('visibilitychange', renew);
+  document.addEventListener('close', () => setTimeout(renew), true);   // a panel was closed
 }
 
 // ---------- start ----------
@@ -591,16 +611,27 @@ function linkedPage() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   return n >= 1 && n <= quran.PAGES ? n : 0;
 }
+/** The bar on the loading screen. Waits until it is painted, because the steps after it keep the device busy. */
+function loaded(part) {
+  $('load').style.setProperty('--done', part); $('load').setAttribute('aria-valuenow', Math.round(part * 100));
+  return new Promise(r => { requestAnimationFrame(() => setTimeout(r)); setTimeout(r, 100); });
+}
+/** After the app renewed itself in the background, the mushaf is found open as it was left. */
+function reopened() {
+  try { const was = sessionStorage.getItem('quran3d.open'); sessionStorage.removeItem('quran3d.open'); return !!was; } catch { return false; }
+}
 async function start() {
-  applyLang(); applyTheme();
+  applyLang(); applyTheme(); worker();
   // Fonts are waited for a moment only; a missing one must not stop the mushaf.
   const fonts = Promise.allSettled([document.fonts.load('600 20px "IBM Plex Sans Arabic"', 'سورة ٠١٢'), document.fonts.load('600 20px "IBM Plex Sans Arabic"', 'A1'), document.fonts.load('100px "Amiri Quran"', 'القرآن الكريم')]);
-  await Promise.all([quran.init(), Promise.race([fonts, new Promise(r => setTimeout(r, 5000))])]);
+  loaded(0.15); let ready = 0; const step = () => loaded(++ready === 1 ? 0.3 : 0.45);
+  await Promise.all([quran.init().then(step), Promise.race([fonts, new Promise(r => setTimeout(r, 5000))]).then(step)]);
   player = new Player({ ayahCount: n => surah(n).ayahCount });
   player.reciter = store.get('reciter'); player.setRate(store.get('speed'));
   player.label = ([s, a]) => ({ title: refText(s, a), artist: $('reciterName').textContent });
   const page = linkedPage() || store.get('page');
-  book = new Book($('book'), { page, draw, theme: THEMES[theme], turn3d: store.get('turn3d') && !reduced.matches, view3d: store.get('view3d'), closed: store.get('startClosed') });
+  book = new Book($('book'), { page, draw, theme: THEMES[theme], turn3d: store.get('turn3d') && !reduced.matches, view3d: store.get('view3d'), closed: store.get('startClosed') && !reopened() });
+  book.addEventListener('closed', () => setTimeout(renew, 1500)); player.addEventListener('state', () => { if (!player.playing) setTimeout(renew, 1500); });
   const covered = on => { document.body.classList.toggle('closed', on); if (on) { clearTimeout(dwell); select(null); coverText(); } };
   book.addEventListener('opening', () => covered(false)); book.addEventListener('closed', () => covered(true)); book.addEventListener('closing', () => { select(null); if (player.playing) player.pause(); });
   // Opening and closing hide the button that was used, so the focus moves on.
@@ -616,7 +647,8 @@ async function start() {
     if (book.visiblePages().includes(e.detail)) toast(t(net.online() ? 'pageError' : 'needNet'), t('retry'), () => book.retry(), true);
     clearTimeout(again); again = setTimeout(() => { if (net.online() && book.failed.size) book.retry(); }, 20000);
   });
-  $('book').addEventListener('pointerdown', () => { if (player.playing) following = false; });
+  // Zooming keeps following the recitation. Moving the page by hand, or turning it, stops that.
+  book.addEventListener('moved', () => { if (player.playing) { following = held = false; updateFollow(); } });
   player.addEventListener('ayah', onAyah); player.addEventListener('word', onWord); player.addEventListener('state', onState); player.addEventListener('state', soundState);
   player.addEventListener('failed', () => { stopCinema(); toast(t('audioError')); }); player.addEventListener('repeatdone', () => { stopCinema(); toast(t('repeatDone')); });
   player.audio.addEventListener('timeupdate', driftCinema); book.addEventListener('closing', stopCinema);
@@ -626,14 +658,14 @@ async function start() {
   if (store.get('tajweed') && !net.online()) setTajweed(true, true);   // online, netState() has asked already
   const gone = () => $('splash').classList.add('gone');
   const drawn = book.closed ? null : new Promise(r => { book.addEventListener('drawn', r, { once: true }); setTimeout(r, 6000); });
-  Promise.all([book.test(), drawn]).then(gone);
+  await loaded(0.7);
+  Promise.all([book.test(n => loaded(0.7 + 0.25 * n)), drawn]).then(() => loaded(1)).then(gone);
   if (net.online()) quran.checkForUpdate().then(v => { if (v) book.redraw(); }).catch(() => {});
-  worker();
   // For checks from the browser console.
   globalThis.quran3d = { book, player, quran };
 }
 start().catch(e => {
   console.error(e);
   const again = el('button', 'wide', t('retry')); again.onclick = () => location.reload();
-  $('splashText').textContent = t(/webgl/i.test(e?.message) ? 'noWebgl' : 'startError'); $('splashText').after(again);
+  $('load').hidden = true; $('splashText').textContent = t(/webgl/i.test(e?.message) ? 'noWebgl' : 'startError'); $('splashText').after(again);
 });
