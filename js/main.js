@@ -328,7 +328,7 @@ function renderReciters() {
   })));
   $('rlist').querySelector('.on')?.scrollIntoView({ block: 'center' });
 }
-function playFrom(a) { following = true; select(null); player.play(...a, { start: true }); }
+function playFrom(a) { following = true; select(null); player.play(...a); }
 function playPause() {
   if (noSound()) { toast(t('needNet')); return; }
   if (player.playing) player.pause();
@@ -367,7 +367,7 @@ function startCinema() {
   if (book.cinema) return;
   const from = selected ?? player.now ?? here();
   following = true; select(null);
-  if (!(player.playing && player.now)) { if (player.now && String(player.now) === String(from) && !book.closed) player.resume(); else player.play(...from, { start: true }); }
+  if (!(player.playing && player.now)) { if (player.now && String(player.now) === String(from) && !book.closed) player.resume(); else player.play(...from); }
   book.setCinema(true); document.body.classList.add('cinema'); $('cineStop').hidden = false; $('cineStop').focus();
   if (book.closed) book.open();
   onAyah();
@@ -391,7 +391,7 @@ function driftCinema() {
   if (part >= 0 && part <= 1 && (tr.whole || tr.a === player.now[1])) book.reveal(player.now, 0, part);
 }
 
-function startRepeat(from, to, times) { following = true; select(null); player.setRepeat(from, to, times); player.play(...from, { start: true }); }
+function startRepeat(from, to, times) { following = true; select(null); player.setRepeat(from, to, times); player.play(...from); }
 
 let wake;
 async function keepAwake() {
@@ -570,7 +570,6 @@ function wire() {
   $('sTurn').checked = store.get('turn3d'); $('sTurn').onchange = e => { store.set('turn3d', e.target.checked); book.turn3d = e.target.checked; };
   $('sTajweed').onchange = e => setTajweed(e.target.checked);
   $('sAwake').checked = store.get('keepAwake'); $('sAwake').onchange = e => { store.set('keepAwake', e.target.checked); keepAwake(); };
-  $('sOpen').checked = store.get('openings'); $('sOpen').onchange = e => { store.set('openings', e.target.checked); player.openings = e.target.checked; };
   $('sSpeed').value = store.get('speed'); $('sSpeed').onchange = e => { store.set('speed', +e.target.value); player.setRate(+e.target.value); };
   $('sSleep').onchange = e => setSleep(+e.target.value);
   $('sGoal').value = store.get('goal'); $('sGoal').onchange = e => { store.set('goal', +e.target.value); goalText(); };
@@ -628,7 +627,7 @@ async function start() {
   loaded(0.15); let ready = 0; const step = () => loaded(++ready === 1 ? 0.3 : 0.45);
   await Promise.all([quran.init().then(step), Promise.race([fonts, new Promise(r => setTimeout(r, 5000))]).then(step)]);
   player = new Player({ ayahCount: n => surah(n).ayahCount });
-  player.reciter = store.get('reciter'); player.setRate(store.get('speed')); player.openings = store.get('openings');
+  player.reciter = store.get('reciter'); player.setRate(store.get('speed'));
   player.label = ([s, a]) => ({ title: refText(s, a), artist: $('reciterName').textContent });
   const page = linkedPage() || store.get('page');
   book = new Book($('book'), { page, draw, theme: THEMES[theme], turn3d: store.get('turn3d') && !reduced.matches, view3d: store.get('view3d'), closed: store.get('startClosed') && !reopened() });

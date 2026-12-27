@@ -32,15 +32,8 @@ Update the bundled mushaf: `node tools/sync-quran.mjs`, then `node tools/stamp.m
 Audio is streamed: complete recitations are far too large for this repository. MP3Quran allows copying its material
 ([its statement](https://www.mp3quran.net/eng/privacy)); EveryAyah publishes no terms on its home page.
 
-### Opening of a recitation
-
-When a recitation starts, or goes on after a pause, the reciter's own voice says the isti'adha and the basmalah. After a
-pause the ayah starts again from its beginning. Between ayahs, on a repeat and when the reciter is changed nothing is added;
-going on into the next surah has the basmalah only. At-Tawbah has the isti'adha without the basmalah, at its start and in its
-middle. The switch is in Settings.
-
-The sound is the beginning of the same reciter's recording of Al-Fatihah (or At-Tawbah) at the source. `js/istiadha.js` lists the
-reciters whose recording was checked to have it; the others start as before. No voice is ever borrowed from another reciter.
+A surah that starts plays its recording from the very beginning, with whatever the reciter recorded there. Starting from another
+ayah begins at that ayah, and play after a pause goes on from the same word. Recordings are never cut or joined.
 
 The connection button in the top bar switches the app offline for testing; controls that need internet are hidden while offline.
 
@@ -92,7 +85,7 @@ The only religious words written in the app itself are the shahada and the title
 ## Code
 
 `js/book.js` pages, turning, camera, touch · `js/scene.js` cover, lectern, light · `js/page-art.js` draws a page ·
-`js/net.js` online/offline switch · `js/quran.js` all Quran data · `js/player.js` recitation · `js/istiadha.js` reciters who say the isti'adha · `js/main.js` interface · `js/i18n.js` words and credits · `sw.js` offline
+`js/net.js` online/offline switch · `js/quran.js` all Quran data · `js/player.js` recitation · `js/main.js` interface · `js/i18n.js` words and credits · `sw.js` offline
 
 ## Licence
 
