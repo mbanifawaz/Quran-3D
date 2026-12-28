@@ -10,7 +10,10 @@ The app shows this file under "What's new". Newest first: one `##` per day, with
 - التلاوات المحفوظة تعمل كما هي مع تظليل الكلمات والتكرار والتلاوة السينمائية.
 - ألوان التجويد لكل الصفحات صارت ضمن زر التنزيل، ويمكن حفظ أكثر من ترجمة.
 - كل ما نزّلته يُستخدم من جهازك أولًا حتى مع وجود الإنترنت، ويُحدَّث وحده في الخلفية عند صدور نسخة أحدث تحل محل القديمة.
+- مع كل سورة تنزّلها تُحفظ صفحاتها أيضًا لتقرأ وأنت تستمع دون إنترنت.
 - سجل التغييرات في الصفحة الأولى.
+- زر الرجوع في الهاتف والتلفاز يغلق اللوحة المفتوحة أو التلاوة السينمائية أو ملء الشاشة قبل الخروج من التطبيق.
+- اسم التطبيق المثبّت صار Quran 3D، والصفحة الأولى أبسط.
 - بعد اختيار سورة أو صفحة يبدأ التشغيل منها. وإن قلبت الصفحات بيدك فقط عاد التشغيل إلى الآية التي توقفت عندها.
 - البحث يقبل الكتابة الشائعة مثل «البقره»، واسم السورة مع رقم الآية مثل «البقرة 255».
 - مكانك والتكرار محفوظان بعد مكالمة أو انقطاع الاتصال أو تحديث التطبيق.
@@ -25,7 +28,10 @@ The app shows this file under "What's new". Newest first: one `##` per day, with
 - Saved recitations work the same way, with word highlighting, repeat and cinematic mode.
 - Tajweed colours for every page are now part of the download button, and more than one translation can be saved.
 - Anything you downloaded is used from your device first, even when online, and updates by itself in the background when a newer version is published, which replaces the old one.
+- Each surah you download now brings its pages, so you can read along offline.
 - A changelog on the first page.
+- The Back button on phones and TVs closes the open panel, cinematic mode or full screen before it leaves the app.
+- The installed app is now called Quran 3D, and the first page is simpler.
 - After you choose a surah or page, play starts there. If you only turned pages by hand, play returns to the ayah where you stopped.
 - Search accepts common spellings such as "البقره", and a surah name with an ayah number such as "البقرة 255".
 - Your place and repeat are kept after a phone call, a lost connection or an app update.

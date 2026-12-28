@@ -212,7 +212,34 @@ function toggleMark(entry) {
 }
 
 // ---------- panels ----------
-function open(d) { if (!d.open) d.showModal(); }
+function open(d) { if (!d.open) d.showModal(); layered(); }
+/**
+ * Back closes what is on top (a panel, the cinematic recitation, the full screen) before it leaves the app. Each of
+ * these has its own entry in the history, because a TV browser sends no key for Back.
+ */
+const panels = () => [...document.querySelectorAll('dialog[open]')];
+const fullAlone = () => !!document.fullscreenElement && !(book?.cinema && wentFull);
+const layers = () => panels().length + !!book?.cinema + fullAlone();
+let layerTimer = 0, goingBack = false;
+function layered() {
+  clearTimeout(layerTimer);
+  layerTimer = setTimeout(() => {
+    if (goingBack) return;                                    // popstate looks again
+    const now = layers(), had = history.state?.layer ?? 0;
+    for (let i = had + 1; i <= now; i++) history.pushState({ layer: i }, '');
+    if (now < had) { goingBack = true; history.go(now - had); }
+  }, 100);
+}
+addEventListener('popstate', () => {
+  const keep = history.state?.layer ?? 0;
+  if (!goingBack) for (let i = layers(); i > keep; i--) {
+    const top = panels().at(-1);
+    if (top) top.close(); else if (book.cinema) stopCinema(); else document.exitFullscreen().catch(() => {});
+  }
+  goingBack = false; layered();
+});
+document.addEventListener('close', layered, true);
+document.addEventListener('fullscreenchange', layered);
 for (const d of document.querySelectorAll('dialog')) {
   const h = d.querySelector('h2'); h.id ||= d.id + 'Title'; d.setAttribute('aria-labelledby', h.id);
   d.querySelector('.x').onclick = () => d.close();
@@ -400,13 +427,13 @@ function startCinema() {
   if (!(player.playing && player.now)) { if (player.now && String(player.now) === String(from) && !book.closed) player.resume(); else player.play(...from); }
   book.setCinema(true); document.body.classList.add('cinema'); $('cineStop').hidden = false; $('cineStop').focus();
   if (book.closed) book.open();
-  onAyah();
+  onAyah(); layered();
   const root = document.documentElement;
   if (root.requestFullscreen && !document.fullscreenElement && !standalone) root.requestFullscreen({ navigationUI: 'hide' }).then(() => { if (book.cinema) wentFull = true; else document.exitFullscreen(); }).catch(() => {});
 }
 function stopCinema() {
   if (!book?.cinema) return;
-  book.setCinema(false); document.body.classList.remove('cinema', 'bare'); $('cineStop').hidden = true;
+  book.setCinema(false); document.body.classList.remove('cinema', 'bare'); $('cineStop').hidden = true; layered();
   if (player.playing) player.pause();
   if (wentFull && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   wentFull = false; if (!book.closed) focusBar();
@@ -539,6 +566,7 @@ async function renewDownloads() {
     if (now.pages !== whole.pages || now.tajweed !== whole.tajweed) store.set('whole', now);   // remembered, because an update can remove some of them
     if (now.pages && s.pages < quran.PAGES) await quran.downloadAll(() => {});
     if (now.tajweed && s.tajweed < quran.PAGES) await quran.downloadTajweed(() => {});
+    await quran.savePagesOf(new Set([...sound.savedList().values()].flatMap(x => [...x.keys()])));   // a recitation comes with its pages
     for (const key of await quran.savedTexts()) {
       const v = await quran.versionOf(key);
       if (v && await quran.savedText(key, v) < 114) await quran.saveText(key, v, () => {});
@@ -630,6 +658,7 @@ async function saveRecitation() {
     for (const [i, s] of list.entries()) {
       bar(i, 0, '');
       await sound.save(r.code, s, surah(s).ayahCount, { signal: me.ctl.signal, progress: (got, all) => bar(i, all ? got / all : 0, ` · ${amount(got)}${all ? ` / ${amount(all)}` : ''}`) });
+      await quran.savePagesOf([s]);
       savedLists(); offlineList();
     }
   } catch (e) { console.warn(e); end = me.ctl.signal.aborted ? '' : e?.name === 'QuotaExceededError' ? 'noRoom' : 'saveFail'; }
@@ -772,7 +801,7 @@ function wire() {
   };
   $('playPause').onclick = playPause; $('nextAyah').onclick = () => { following = true; player.skip(1); }; $('prevAyah').onclick = () => { following = true; player.skip(-1); };
   $('openReciters').onclick = () => { $('rq').value = ''; open($('dReciters')); renderReciters(); };
-  $('openRepeat').onclick = openRepeat; $('cinema').onclick = $('coverCinema').onclick = startCinema; $('cineStop').onclick = stopCinema;
+  $('openRepeat').onclick = openRepeat; $('cinema').onclick = startCinema; $('cineStop').onclick = stopCinema;
   $('rS').onchange = () => fillRepeat($('rS').value, 1, surah(+$('rS').value).ayahCount);
   for (const b of document.querySelectorAll('[data-range]')) b.onclick = () => {
     const [s, a] = startAt();
@@ -796,7 +825,7 @@ function wire() {
   $('sGoal').value = store.get('goal'); $('sGoal').onchange = e => { store.set('goal', +e.target.value); goalText(); };
   $('zIn').onclick = () => book.setZoom(book.goal.zoom * 1.3); $('zOut').onclick = () => book.setZoom(book.goal.zoom / 1.3);
   $('offline').onclick = downloadMushaf; wireSaved();
-  $('openBook').onclick = () => book.open(); $('coverIndex').onclick = () => openIndex(false); $('closeTop').onclick = () => book.close(); $('closeBook').onclick = () => { $('dSettings').close(); book.close(); };
+  $('openBook').onclick = () => book.open(); $('closeTop').onclick = () => book.close(); $('closeBook').onclick = () => { $('dSettings').close(); book.close(); };
   $('view3d').onclick = () => { book.setView3d(!book.view3d); store.set('view3d', book.view3d); $('view3d').setAttribute('aria-pressed', book.view3d); };
   $('sClosed').checked = store.get('startClosed'); $('sClosed').onchange = e => store.set('startClosed', e.target.checked);
   $('net').onclick = switchNet; addEventListener('online', netState); addEventListener('offline', netState); netState();
@@ -885,7 +914,7 @@ async function start() {
     player.now = was.now ?? null; player.repeat = was.repeat ?? null; picked = !!was.picked; asked = was.asked ?? null;
     if (was.hifz) { hifz = true; shown = new Set(was.shown); $('hide').setAttribute('aria-pressed', true); }
   }
-  onPage(); loadReciters(); covered(book.closed);
+  onPage(); loadReciters(); covered(book.closed); layered();
   sound.readSaved().then(soundState);
   setTimeout(renewDownloads, 8000); addEventListener('online', () => setTimeout(renewDownloads, 8000));
   if (was) { if (was.selected && !book.closed) select(was.selected); nowAyah(); marks(); onState(); }

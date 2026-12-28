@@ -210,11 +210,20 @@ export async function search(query, limit = 60) {
 
 /** Put every bundled page in the offline cache (the service worker reads it from there). */
 export async function downloadAll(progress) {
-  const cache = await caches.open(PAGE_CACHE);
-  await each(PAGES, 6, async n => {
-    const name = `pages/${pad(n)}.qvp`, url = `${LOCAL}${name}?v=${release.version}`, bytes = await local(name);
-    if (!await cache.match(url)) await cache.put(url, new Response(bytes));   // no worker in charge yet, or it had no room
-  }, progress);
+  await each(PAGES, 6, savePage, progress);
+}
+async function savePage(n) {
+  const cache = await caches.open(PAGE_CACHE), name = `pages/${pad(n)}.qvp`, url = `${LOCAL}${name}?v=${release.version}`;
+  if (await cache.match(url)) return;
+  const bytes = await local(name);
+  if (!await cache.match(url)) await cache.put(url, new Response(bytes));   // no worker in charge yet, or it had no room
+}
+/** The pages of these surahs, so that a saved recitation can also be read offline. */
+export async function savePagesOf(surahs) {
+  const pages = new Set();
+  for (const s of surahs) for (let n = atlas.pageOf(s, 1), end = s < 114 ? atlas.pageOf(s + 1, 1) : PAGES; n <= end; n++) pages.add(n);
+  const list = [...pages];
+  await each(list.length, 6, i => savePage(list[i - 1]), () => {});
 }
 /** The tajweed colours for the bundled pages, which are the ones used offline. */
 export async function downloadTajweed(progress) {
