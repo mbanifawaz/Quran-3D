@@ -288,7 +288,7 @@ async function openTafsir() {
   for (const id of ['tText', 'tEn', 'tNotes', 'tName', 'tSource']) $(id).textContent = '';
   $('tAr').textContent = t('loading'); open($('dTafsir'));
   quran.index().then(d => { if (mine()) $('tText').textContent = d.byKey.get(key)[3]; }).catch(() => {});
-  quran.versionOf(quran.MUYASSAR).then(v => quran.suraText(quran.MUYASSAR, v, s)).then(x => { if (mine()) { $('tAr').textContent = x.rows[a - 1][0]; if (x.version) edition.textContent = ` · ${t('version')} ${x.version}`; } }).catch(() => { if (mine()) $('tAr').textContent = t('needNet'); });
+  quran.readText(quran.MUYASSAR, s).then(x => { if (mine()) { $('tAr').textContent = x.rows[a - 1][0]; if (x.version) edition.textContent = ` · ${t('version')} ${x.version}`; } }).catch(() => { if (mine()) $('tAr').textContent = t('needNet'); });
   const x = await translation();
   if (!mine()) return;
   if (!x && store.get('translation') && !net.online()) { $('tName').textContent = t('translation'); $('tEn').dir = 'auto'; $('tEn').textContent = t('needNet'); }
@@ -298,7 +298,7 @@ async function openTafsir() {
   $('tName').textContent = x.title; $('tEn').textContent = t('loading');
   for (const e of [$('tEn'), $('tNotes')]) { e.dir = x.direction === 'rtl' || x.direction === 'ltr' ? x.direction : 'auto'; e.lang = x.language_iso_code ?? ''; }
   try {
-    const { rows, version } = await quran.suraText(x.key, x.version, s);
+    const { rows, version } = await quran.readText(x.key, s);
     if (!mine()) return;
     [$('tEn').textContent, $('tNotes').textContent] = rows[a - 1];
     $('tSource').append(` · ${x.title}${version ? ` · ${t('version')} ${version}` : ''}`);

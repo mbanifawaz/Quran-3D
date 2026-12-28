@@ -1,11 +1,17 @@
 // Recitation data: the reciters, ayah and word timings from mp3quran.net, and the surahs a reader saved on this device.
 // MP3Quran allows anyone to copy its material. Files are kept byte for byte as they were sent.
-import { request } from './net.js';
+import { online, request } from './net.js';
 const API = 'https://api.mp3quran.net/v4/';
 const STORE = 'quran3d-audio', HERE = new URL('../saved-recitations/', import.meta.url).href;   // addresses in our own cache only
 
-async function json(path, { patient = false, signal } = {}) {
+/** With `ready`, a saved answer is used at once and renewed in the background. */
+async function json(path, { patient = false, ready = false, signal } = {}) {
   const url = API + path, cache = await globalThis.caches?.open('quran3d-audio-info').catch(() => null);
+  const old = ready && await cache?.match(url);
+  if (old) {
+    if (online()) request(url).then(r => r.ok && cache.put(url, r)).catch(() => {});
+    return (await old.json()).data;
+  }
   try {
     let r = await request(url, { signal });
     for (let i = 0; patient && r.status === 429 && i < 4; i++) { await new Promise(ok => setTimeout(ok, 1000 * (+r.headers.get('retry-after') || 20))); signal?.throwIfAborted(); r = await request(url, { signal }); }
@@ -20,7 +26,7 @@ async function json(path, { patient = false, signal } = {}) {
 }
 /** Complete Hafs recitations that have timings. */
 export async function reciters(lang) {
-  const list = await json(`recitations?all=true&riwayah=hafs_an_asim&has=ayah_timings&locale=${lang}`);
+  const list = await json(`recitations?all=true&riwayah=hafs_an_asim&has=ayah_timings&locale=${lang}`, { ready: true });
   return list.filter(r => r.code && r.reciter?.name && r.coverage?.complete).map(r => ({ code: r.code, name: r.reciter.name, style: r.style, base: r.audio?.base, file: r.audio?.files?.original }));
 }
 /** One surah as MP3Quran publishes it: {url, ayahs, words}. For saving, missing word timings must be a real answer, not a bad connection. */

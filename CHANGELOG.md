@@ -9,6 +9,7 @@ The app shows this file under "What's new". Newest first: one `##` per day, with
 - تنزيل التلاوات للاستماع دون إنترنت: سورة، أو سور جزء، أو القرآن كاملًا، لأي قارئ في القائمة. يظهر الحجم قبل البدء، ويمكن الإيقاف والمتابعة لاحقًا والحذف.
 - التلاوات المحفوظة تعمل كما هي مع تظليل الكلمات والتكرار والتلاوة السينمائية.
 - ألوان التجويد لكل الصفحات صارت ضمن زر التنزيل، ويمكن حفظ أكثر من ترجمة.
+- كل ما نزّلته يُستخدم من جهازك أولًا حتى مع وجود الإنترنت، ويُحدَّث في الخلفية عند صدور نسخة أحدث.
 - سجل التغييرات في الصفحة الأولى.
 - بعد اختيار سورة أو صفحة يبدأ التشغيل منها. وإن قلبت الصفحات بيدك فقط عاد التشغيل إلى الآية التي توقفت عندها.
 - البحث يقبل الكتابة الشائعة مثل «البقره»، واسم السورة مع رقم الآية مثل «البقرة 255».
@@ -23,6 +24,7 @@ The app shows this file under "What's new". Newest first: one `##` per day, with
 - Download recitations to listen offline: a surah, the surahs of a juz, or the whole Quran, for any reciter in the list. The size is shown first, and you can stop, continue later, or delete.
 - Saved recitations work the same way, with word highlighting, repeat and cinematic mode.
 - Tajweed colours for every page are now part of the download button, and more than one translation can be saved.
+- Anything you downloaded is used from your device first, even when online, and is renewed in the background when a newer version is published.
 - A changelog on the first page.
 - After you choose a surah or page, play starts there. If you only turned pages by hand, play returns to the ayah where you stopped.
 - Search accepts common spellings such as "البقره", and a surah name with an ayah number such as "البقرة 255".

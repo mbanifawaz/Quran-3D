@@ -1,6 +1,6 @@
 // Quran data. The bundled copy in ./quran is an official quran.ws release, checked by SHA-256.
 // When online, a newer official release is used for the pages if it passes the same checks.
-import { request } from './net.js';
+import { online, request } from './net.js';
 import { QvpEngine, wasmUrl } from '../vendor/quran-engine/index.js';
 
 const CDN = 'https://cdn.quran.ws/';
@@ -39,6 +39,7 @@ async function local(name, signal) {
   }
 }
 
+const has = async (name, url) => { try { return !!await (await caches.open(name)).match(url); } catch { return false; } };
 let cdnPause = 0;   // after a failure, pages are drawn without this source for a minute
 /** Fetch from the CDN once, keep the verified bytes in our own cache. */
 async function cdnBytes(url, hash, signal) {
@@ -91,7 +92,11 @@ export const dataVersion = () => (remote ?? release).version;
 export async function loadPage(n, { letters = false, signal } = {}) {
   const name = pad(n) + '.qvp';
   let from = remote, page = null;
-  if (remote) {
+  if (remote && !await has(CDN_CACHE, remote.base + name) && await has(PAGE_CACHE, `${LOCAL}pages/${name}?v=${release.version}`)) {
+    cdnBytes(remote.base + name, remote.files[name]).catch(() => {});   // the saved page now, the newer one next time
+    from = null;
+  }
+  if (from) {
     try { page = checked(await cdnBytes(remote.base + name, remote.files[name], signal), n); } catch (e) { signal?.throwIfAborted(); console.warn('using the bundled page', n, e); from = null; }
   }
   page ??= checked(await local('pages/' + name, signal), n);
@@ -116,23 +121,28 @@ function checked(bytes, n) {
 }
 
 const TAJWEED = 'dar-al-maarifa.qtd';
-/** The printed tajweed colours of Dar al-Maarifa. Needs the network the first time. */
+/** The printed tajweed colours of Dar al-Maarifa. A saved copy is used at once, and a newer one is fetched for the next time. */
 export function tajweed() {
   return tajweedPromise ??= (async () => {
     cdnPause = 0;   // the reader asked for it: try at once
-    try {
-      const { version } = await request(CDN + 'tajweed/latest.json', { wait: 8000 }).then(r => r.json());
-      if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error('unexpected tajweed version');
-      const base = `${CDN}tajweed/${version}/`, { files } = await request(base + 'manifest.json', { wait: 8000 }).then(r => r.json());
-      const scheme = engine.loadTajweed(await cdnBytes(base + TAJWEED, files.find(f => f.name === TAJWEED)?.sha256));
-      prune(u => u.endsWith('.qtd') && !u.startsWith(base));
-      return scheme;
-    } catch (e) {   // offline, or the source has changed: the saved copy
-      const cache = await globalThis.caches?.open(CDN_CACHE).catch(() => null), key = (await cache?.keys() ?? []).find(k => k.url.endsWith('/' + TAJWEED));
-      if (!key) throw e;
-      try { return engine.loadTajweed(new Uint8Array(await (await cache.match(key)).arrayBuffer())); } catch { await cache.delete(key); throw e; }
+    const cache = await globalThis.caches?.open(CDN_CACHE).catch(() => null), key = (await cache?.keys() ?? []).findLast(k => k.url.endsWith('/' + TAJWEED));
+    if (key) {
+      try {
+        const scheme = engine.loadTajweed(new Uint8Array(await (await cache.match(key)).arrayBuffer()));
+        if (online()) latestTajweed().catch(() => {});
+        return scheme;
+      } catch { await cache.delete(key); }
     }
+    return engine.loadTajweed(await latestTajweed());
   })().catch(e => { tajweedPromise = null; throw e; });
+}
+async function latestTajweed() {
+  const { version } = await request(CDN + 'tajweed/latest.json', { wait: 8000 }).then(r => r.json());
+  if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error('unexpected tajweed version');
+  const base = `${CDN}tajweed/${version}/`, { files } = await request(base + 'manifest.json', { wait: 8000 }).then(r => r.json());
+  const bytes = await cdnBytes(base + TAJWEED, files.find(f => f.name === TAJWEED)?.sha256);
+  prune(u => u.endsWith('.qtd') && !u.startsWith(base));
+  return bytes;
 }
 
 /** Text index: {surahs, ayahs: [[surah, ayah, page, printed, search]]}, loaded on first use. */
@@ -244,23 +254,26 @@ export const MUYASSAR = 'arabic_moyassar', MUYASSAR_PAGE = 'https://quranenc.com
 const texts = () => globalThis.caches?.open(TEXTS).catch(() => null);
 const suraUrl = (key, version, s) => `${ENC}translation/sura/${key}/${s}?v=${version ?? ''}`;
 
-/** Every published translation, as QuranEnc describes it: [{key, language_iso_code, direction, version, title}]. */
+/**
+ * Every published translation, as QuranEnc describes it: [{key, language_iso_code, direction, version, title}].
+ * A saved list is used at once and renewed in the background.
+ */
 const lists = {};
 export function translations(lang) {
   return lists[lang] ??= (async () => {
     const url = `${ENC}translations/list?localization=${lang}`, cache = await texts();
     const read = async r => { const l = (await r.json()).translations.filter(x => x?.key && x.title); if (!l.length) throw new Error('no translations in the list'); return l; };
-    try {
-      const r = await request(url, { wait: await cache?.match(url) ? 4000 : 20000 });
+    const latest = async () => {
+      const r = await request(url);
       if (!r.ok) throw new Error(r.status + ' ' + url);
       const copy = r.clone(), list = await read(r);
       await cache?.put(url, copy).catch(() => {});
       return list;
-    } catch (e) {
-      const old = await cache?.match(url);
-      if (!old) throw e;
-      return read(old);
-    }
+    };
+    const old = await cache?.match(url).then(r => r && read(r)).catch(() => null);
+    if (!old) return latest();
+    if (online()) latest().then(l => { lists[lang] = Promise.resolve(l); }).catch(() => {});
+    return old;
   })().catch(e => { delete lists[lang]; throw e; });
 }
 /** The current version number of one text, as QuranEnc publishes it. Null when it cannot be known. */
@@ -297,6 +310,14 @@ export async function suraText(key, version, s) {
     if (!old) throw e;
     return { rows: await (await cache.match(old)).json(), version: new URL(old.url).searchParams.get('v') };
   }
+}
+/** For reading: a saved copy at once, renewed in the background when QuranEnc has another version. */
+export async function readText(key, s) {
+  const cache = await texts(), start = suraUrl(key, '', s), old = (await cache?.keys() ?? []).findLast(k => k.url.startsWith(start));
+  if (!old) return suraText(key, await versionOf(key), s);
+  const rows = await (await cache.match(old)).json(), version = new URL(old.url).searchParams.get('v') || null;
+  if (online()) versionOf(key).then(async now => { if (now && now !== version && (await suraText(key, now, s)).version === now) await cache.delete(old); }).catch(() => {});
+  return { rows, version };
 }
 /** How many of the 114 surahs are saved: in this version, or in any when `version` is left out. */
 export async function savedText(key, version) {
