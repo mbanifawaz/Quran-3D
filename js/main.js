@@ -814,8 +814,9 @@ async function saveBookOf(b) {
 function wireSaved() {
   $('openBooks').onclick = $('sBooks').onclick = openBooks; $('sReciter').onclick = () => $('openReciters').click();
   $('dReciters').addEventListener('close', () => { $('sReciter').textContent = $('reciterName').textContent; });
-  const size = () => { const v = store.get('textSize'); document.documentElement.style.setProperty('--text', v); for (const b of $('sizes').children) { b.classList.toggle('on', +b.dataset.size === v); b.setAttribute('aria-pressed', +b.dataset.size === v); } };
-  for (const b of $('sizes').children) b.onclick = () => { store.set('textSize', +b.dataset.size); size(); };
+  const sizes = [...document.querySelectorAll('.sizes button')];   // in Settings and over the tafsir
+  const size = () => { const v = store.get('textSize') ?? (tv() ? 1.25 : 1); document.documentElement.style.setProperty('--text', v); for (const b of sizes) { b.classList.toggle('on', +b.dataset.size === v); b.setAttribute('aria-pressed', +b.dataset.size === v); } };
+  for (const b of sizes) b.onclick = () => { store.set('textSize', +b.dataset.size); size(); };
   size(); $('bq').oninput = renderBooks;
   $('dBooks').addEventListener('close', () => { if ($('dTafsir').open) openTafsir(); });
   $('openSaved').onclick = openSaved; $('vGo').onclick = saveRecitation; $('vTGo').onclick = saveTranslation;
@@ -876,7 +877,7 @@ async function openNews() {
 }
 // ---------- TV remote: arrows and OK only ----------
 const tv = () => /\bTV\b|SmartTV|GoogleTV|BRAVIA|\bAFT|Tizen|Web0S/i.test(navigator.userAgent) || matchMedia('(any-pointer: none)').matches;
-const reachable = boxes => boxes.flatMap(b => [b, ...b.querySelectorAll('*')]).filter(x => x.matches('button,a[href],input,select') && !x.disabled && !x.closest('[inert]') && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
+const reachable = boxes => boxes.flatMap(b => [b, ...b.querySelectorAll('*')]).filter(x => x.matches('button,a[href],input,select,summary') && !x.disabled && !x.closest('[inert]') && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
 /** Focus the nearest control in that direction. */
 function moveFocus(from, all, dx, dy) {
   const mid = r => [(r.left + r.right) / 2, (r.top + r.bottom) / 2], a = from.getBoundingClientRect(), [ax, ay] = mid(a);
@@ -890,17 +891,27 @@ function moveFocus(from, all, dx, dy) {
   }
   best?.focus();
 }
+/** Up and down in a panel: to the next control when it is near, else through the text, so that a long tafsir can be read. */
+function moveInPanel(now, panel, dy) {
+  const all = reachable([panel]), box = panel.querySelector('.scroll,.list');
+  if (!box || (dy > 0 ? box.scrollTop + box.clientHeight >= box.scrollHeight - 2 : box.scrollTop <= 0)) { moveFocus(now, all, 0, dy); return; }
+  const v = box.getBoundingClientRect(), within = more => all.filter(x => { const r = x.getBoundingClientRect(); return box.contains(x) && x !== now && r.bottom > v.top + 4 - more && r.top < v.bottom - 4 + more; });
+  const r = now.getBoundingClientRect(), left = box.contains(now) && (r.bottom < v.top || r.top > v.bottom);   // the text was scrolled away from the control
+  if (left) (dy > 0 ? within(0)[0] : within(0).at(-1))?.focus({ preventScroll: true }); else moveFocus(now, within(v.height * 0.3), 0, dy);
+  if (left || document.activeElement === now) box.scrollBy({ top: dy * v.height * 0.6, behavior: reduced.matches ? 'auto' : 'smooth' });
+}
 /**
  * With only a remote every control can be reached. On the mushaf, left and right turn the page, up and down go to the bars, and OK
  * opens the ayah menu, where up and down choose the ayah. True when the key was used.
  */
 function remote(e) {
-  const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0], now = document.activeElement, panel = document.querySelector('dialog[open]');
+  const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0], now = document.activeElement, panel = now?.closest('dialog[open]') ?? panels().at(-1);   // the one on top holds the focus
   const ok = e.key === 'Enter', arrow = dx || dy;
   if (panel) {
     if (ok && now.tagName === 'SELECT') { try { now.showPicker(); return true; } catch { return false; } }
     if (!arrow || (dx && now.tagName === 'INPUT' && now.type !== 'checkbox')) return false;
-    moveFocus(now, reachable([panel]), dx, dy); return true;
+    if (dy) moveInPanel(now, panel, dy); else moveFocus(now, reachable([panel]), dx, 0);
+    return true;
   }
   if (book.cinema) return false;
   if (book.closed) { if (!arrow) return false; if ($('cover').contains(now) || $('reel').contains(now)) moveFocus(now, reachable([$('cover'), $('reel')]), dx, dy); else $('openBook').focus(); return true; }
@@ -1022,7 +1033,7 @@ function reopened() {
 }
 async function start() {
   $('slow').remove();
-  applyLang(); applyTheme(); worker();
+  document.documentElement.classList.toggle('tv', tv()); applyLang(); applyTheme(); worker();
   // Fonts are waited for a moment only; a missing one must not stop the mushaf.
   const fonts = Promise.allSettled([document.fonts.load('600 20px "IBM Plex Sans Arabic"', 'سورة ٠١٢'), document.fonts.load('600 20px "IBM Plex Sans Arabic"', 'A1'), document.fonts.load('100px "Amiri Quran"', 'القرآن الكريم')]);
   loaded(0.15); let ready = 0; const step = () => loaded(++ready === 1 ? 0.3 : 0.45);

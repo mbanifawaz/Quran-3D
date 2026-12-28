@@ -6,6 +6,7 @@ The app shows this file under "What's new". Newest first: one `##` per day, with
 
 ### العربية
 
+- صفحة التفسير أكبر، وتملأ شاشة الهاتف والتلفاز، وأزرار حجم النص صارت فيها أيضًا. وأسهم جهاز التحكم تمرّر نص التفسير.
 - قراءات متعددة: أنشئ أكثر من قراءة باسم تختاره، مثل ختمة أو حفظ، ولكل منها مكانها الذي يتقدم وحده كلما قلبت الصفحات. تجدها في الفهرس تحت العلامات، وعلى الصفحة الأولى.
 - إعدادات أسهل: أقسام واضحة، واختيار القارئ والتفاسير منها، وتكبير نص التفسير والترجمة.
 - معاني الكلمات الغريبة مع التفسير، من كتاب السراج في بيان غريب القرآن.
@@ -29,6 +30,7 @@ The app shows this file under "What's new". Newest first: one `##` per day, with
 
 ### English
 
+- A bigger tafsir page that fills the screen on phones and TVs, with the text size buttons there too. The arrows of a TV remote scroll its text.
 - Several readings at once: add readings with names you choose, such as Khatma or Memorising. Each keeps its own place, which moves on as you turn the pages. Find them in the index under Bookmarks, and on the first page.
 - Easier settings: clear sections, the reciter and tafsirs chosen from there too, and larger text for tafsir and translation.
 - Meanings of rare words with the tafsir (Arabic), from the book As-Siraj fi Bayan Gharib al-Quran.

@@ -88,7 +88,7 @@
 </dialog>
 
 <dialog id="dTafsir" class="panel sheet">
-  <header><h2 id="tRef"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <header><h2 id="tRef"></h2><span class="pair sizes" role="group" data-label="textSize"><button class="icon" data-size="1" data-label="sizeS">أ</button><button class="icon" data-size="1.25" data-label="sizeM">أ</button><button class="icon" data-size="1.5" data-label="sizeL">أ</button></span><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
   <div class="scroll"><p id="tText" class="quran" lang="ar" dir="rtl"></p><div id="tPick" class="row chips" role="group" data-label="booksTitle"></div><div id="tBooks"></div><h3 id="tName"></h3><p id="tEn"></p><p id="tNotes" class="foot"></p><button id="tLang" class="wide" data-t="pickTranslation"></button><small id="tSource"></small><p class="note" data-t="meanings"></p></div>
 </dialog>
 
@@ -98,7 +98,7 @@
     <h3 data-t="gLook"></h3>
     <div class="row chips" id="themes"><button data-theme="light" data-t="light"></button><button data-theme="sepia" data-t="sepia"></button><button data-theme="night" data-t="nightMode"></button></div>
     <div class="row chips" id="langs"><button data-lang="ar" lang="ar">العربية</button><button data-lang="en" lang="en">English</button></div>
-    <div class="opt"><span data-t="textSize"></span><span class="pair" id="sizes" role="group" data-label="textSize"><button class="icon" data-size="1" data-label="sizeS">أ</button><button class="icon" data-size="1.25" data-label="sizeM">أ</button><button class="icon" data-size="1.5" data-label="sizeL">أ</button></span></div>
+    <div class="opt"><span data-t="textSize"></span><span class="pair sizes" id="sizes" role="group" data-label="textSize"><button class="icon" data-size="1" data-label="sizeS">أ</button><button class="icon" data-size="1.25" data-label="sizeM">أ</button><button class="icon" data-size="1.5" data-label="sizeL">أ</button></span></div>
     <h3 data-t="gRead"></h3>
     <label class="opt" data-needs="tajweed"><span data-t="tajweed"></span><input type="checkbox" role="switch" id="sTajweed"></label>
     <div id="legend" class="legend" hidden></div>
