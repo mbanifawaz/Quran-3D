@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 const root = path.join(import.meta.dirname, '..');
 const walk = d => fs.readdirSync(path.join(root, d), { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]);
-const files = ['index.html', 'manifest.webmanifest', ...['css', 'js', 'icons', 'vendor'].flatMap(walk), 'quran/release.json', 'quran/surah-names.woff2'].filter(f => !/LICENSE|OFL/.test(f)).sort();
+const files = ['index.html', 'CHANGELOG.md', 'manifest.webmanifest', ...['css', 'js', 'icons', 'vendor'].flatMap(walk), 'quran/release.json', 'quran/surah-names.woff2'].filter(f => !/LICENSE|OFL/.test(f)).sort();
 const swPath = path.join(root, 'sw.js'), old = fs.readFileSync(swPath, 'utf8');
 const body = old.replace(/^const VERSION = .*$/m, "const VERSION = 'X';").replace(/^const SHELL = .*$/m, 'const SHELL = [];');
 const h = crypto.createHash('sha256').update(body);

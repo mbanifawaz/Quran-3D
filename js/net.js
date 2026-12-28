@@ -11,10 +11,16 @@ export async function setOff(on) {
   off = on;
   await cacheCall(c => on ? c.open(SWITCH) : c.delete(SWITCH));
 }
+function either(...signals) {
+  if (AbortSignal.any) return AbortSignal.any(signals);
+  const c = new AbortController();
+  for (const s of signals) if (s.aborted) c.abort(s.reason); else s.addEventListener('abort', () => c.abort(s.reason), { once: true });
+  return c.signal;
+}
 /** fetch(), except that nothing leaves the device while the switch is on, and a silent server is given up on. */
 export async function request(url, { wait = 20000, signal, ...options } = {}) {
   const limit = AbortSignal.timeout(wait);
-  if (!off) return fetch(url, { ...options, signal: signal && AbortSignal.any ? AbortSignal.any([signal, limit]) : limit });
+  if (!off) return fetch(url, { ...options, signal: signal ? either(signal, limit) : limit });
   const hit = await cacheCall(c => c.match(url));
   if (hit) return hit;
   throw new TypeError('offline switch is on: ' + url);

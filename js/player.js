@@ -1,7 +1,7 @@
 // Recitation. One MP3 per surah with ayah and word timings from mp3quran.net; if that fails, one MP3 per
-// ayah from everyayah.com, which follows the ayah but not the word.
-import { online, request } from './net.js';
-const API = 'https://api.mp3quran.net/v4/';
+// ayah from everyayah.com, which follows the ayah but not the word. A surah saved on the device is played from there.
+import { online } from './net.js';
+import { published, saved } from './recitations.js';
 const AYAH_FILES = 'https://everyayah.com/data/';
 const DEFAULT = 'mahmoud-husary/r1';
 const FALLBACK = {   // the same reciter in the same style
@@ -11,31 +11,13 @@ const FALLBACK = {   // the same reciter in the same style
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
 const p3 = n => String(n).padStart(3, '0');
 
-async function json(path) {
-  const url = API + path, cache = await globalThis.caches?.open('quran3d-audio-info').catch(() => null);
-  try {
-    const r = await request(url);
-    if (!r.ok) throw new Error(r.status + ' ' + url);
-    cache?.put(url, r.clone()).catch(() => {});
-    return (await r.json()).data;
-  } catch (e) {
-    const old = await cache?.match(url);
-    if (old) return (await old.json()).data;
-    throw e;
-  }
-}
-/** Complete Hafs recitations that have timings. */
-export async function reciters(lang) {
-  const list = await json(`recitations?all=true&riwayah=hafs_an_asim&has=ayah_timings&locale=${lang}`);
-  return list.filter(r => r.code && r.reciter?.name && r.coverage?.complete).map(r => ({ code: r.code, name: r.reciter.name, style: r.style }));
-}
-
 export class Player extends EventTarget {
   /** ayahCount(surah) → number of ayahs */
   constructor({ ayahCount }) {
     super();
     this.ayahCount = ayahCount; this.reciter = null; this.rate = 1;
     this.track = null; this.now = null; this.word = 0; this.reached = 0; this.want = false; this.token = 0;
+    this.damaged = new Set();         // saved surahs that did not play
     this.repeat = null;               // reached = the furthest word recited in this ayah
     // {from: [s, a], to: [s, a], times, left}; times 0 = without end
     const a = this.audio = new Audio(); a.preload = 'auto'; a.preservesPitch = true;
@@ -52,6 +34,8 @@ export class Player extends EventTarget {
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   get playing() { return this.want; }
+  get track() { return this.loaded ?? null; }
+  set track(t) { if (this.loaded?.saved && this.loaded !== t) URL.revokeObjectURL(this.loaded.url); this.loaded = t; }
   get loading() { return this.want && (this.audio.readyState < 3 || !this.track); }
 
   unlock() {   // iPhone only lets sound start inside a tap
@@ -65,15 +49,12 @@ export class Player extends EventTarget {
   async load(s, a) {
     const code = this.reciter;
     if (this.fits(s, a)) return this.track;
+    const own = this.damaged.has(`${code}/${s}`) ? null : await saved(code, s);
+    if (own) return { code, by: code, s, whole: true, saved: true, ...own };
     if (!online()) throw new Error('offline');
     if (this.avoided?.code !== code || Date.now() > this.avoided.until) {
       try {
-        const base = `recitations/${code}/surahs/${s}`;
-        const [info, ayahs, words] = await Promise.all([json(base), json(base + '/ayah-timings'), json(base + '/word-timings').catch(() => ({ words: [] }))]);
-        // Some reciters repeat an ayah, and it is then listed again.
-        const at = ayahs.ayahs.filter(r => r[2] > r[1]).sort((x, y) => x[1] - y[1]);
-        if (new Set(at.map(r => r[0]).filter(a => a > 0)).size !== this.ayahCount(s)) throw new Error('timings do not cover the surah');
-        return { code, by: code, s, whole: true, url: info.files.original.url, ayahs: at, words: words.words };
+        return { code, by: code, s, whole: true, ...await published(code, s, this.ayahCount(s)) };
       } catch (e) { console.warn('recitation source failed, using everyayah.com', e); this.avoid(code); }
     }
     const by = code in FALLBACK ? code : DEFAULT, folder = FALLBACK[by];
@@ -90,7 +71,7 @@ export class Player extends EventTarget {
       const basmalah = intro && a === 1 && s !== 1 && s !== 9;
       if (!this.fits(s, basmalah ? 0 : a)) { this.track = null; this.audio.pause(); }   // the old sound must not go on under the new ayah
       const t = await this.load(s, basmalah ? 0 : a);
-      if (token !== this.token) return;
+      if (token !== this.token) { if (t.saved && t !== this.track) URL.revokeObjectURL(t.url); return; }
       const fresh = t !== this.track;
       this.track = t; this.by = t.by; this.emit('state');
       const el = this.audio;
@@ -115,6 +96,7 @@ export class Player extends EventTarget {
   trackFailed() {
     const t = this.track;
     if (!this.now || this.failing) return;
+    if (t?.saved) { this.damaged.add(`${t.code}/${t.s}`); this.track = null; if (online()) { this.play(...this.now); return; } }
     if (!online() || (t && !t.whole)) { this.halt(); this.emit('failed'); return; }
     this.failing = true; this.avoid(this.reciter); this.track = null;
     const [s, a] = this.now;

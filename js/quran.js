@@ -97,8 +97,7 @@ export async function loadPage(n, { letters = false, signal } = {}) {
   page ??= checked(await local('pages/' + name, signal), n);
   if (letters) {
     try {
-      const base = from?.base ?? release.source, hash = from ? from.files[`${pad(n)}.qvl`] : release.letters[n - 1];
-      if (!page.attachLetters(await cdnBytes(`${base}${pad(n)}.qvl`, hash, signal))) throw new Error('the engine refused it');
+      if (!page.attachLetters(await lettersOf(n, from, signal))) throw new Error('the engine refused it');
     } catch (e) {
       if (signal?.aborted) { page.free(); throw e; }
       console.warn('no letter layer', n, e);
@@ -106,6 +105,8 @@ export async function loadPage(n, { letters = false, signal } = {}) {
   }
   return page;
 }
+/** The letter layer of a page, which the tajweed colours need. */
+const lettersOf = (n, from, signal) => cdnBytes(`${from?.base ?? release.source}${pad(n)}.qvl`, from ? from.files[`${pad(n)}.qvl`] : release.letters[n - 1], signal);
 function checked(bytes, n) {
   const page = engine.loadPage(bytes);
   const first = page.words[0], last = page.words.at(-1), want = atlas.pageRange(n);
@@ -205,6 +206,13 @@ export async function downloadAll(progress) {
     if (!await cache.match(url)) await cache.put(url, new Response(bytes));   // no worker in charge yet, or it had no room
   }, progress);
 }
+/** The tajweed colours for the bundled pages, which are the ones used offline. */
+export async function downloadTajweed(progress) {
+  cdnPause = 0;
+  await tajweed();
+  await each(PAGES, 6, n => lettersOf(n), progress);
+  if ((await saved()).tajweed !== PAGES) throw new Error('not every page was saved');
+}
 /** Run job(1..count), a few at a time. The first failure stops the rest, and nothing is reported after it. */
 async function each(count, atOnce, job, progress) {
   let next = 1, done = 0, failed = false;
@@ -224,7 +232,7 @@ export async function saved() {
   return {
     index: ['atlas.qva', 'index.json'].every(f => here.some(u => u.includes('/' + f))),
     pages: here.filter(u => /\/pages\/\d{3}\.qvp/.test(u)).length,
-    tajweed: cdn.some(u => u.endsWith('.qtd')) ? cdn.filter(u => u.endsWith('.qvl')).length : 0,
+    tajweed: cdn.some(u => u.endsWith('.qtd')) ? cdn.filter(u => u.startsWith(release.source) && u.endsWith('.qvl')).length : 0,
   };
 }
 
@@ -295,6 +303,16 @@ export async function savedText(key, version) {
   if (!await globalThis.caches?.has(TEXTS)) return 0;
   const mine = (await (await texts()).keys()).map(r => r.url).filter(u => u.includes(`/${key}/`) && (version === undefined || u.endsWith('?v=' + (version ?? ''))));
   return new Set(mine.map(u => u.split('?')[0])).size;
+}
+/** The texts that are saved whole: Set of keys. */
+export async function savedTexts() {
+  const count = {};
+  if (await globalThis.caches?.has(TEXTS).catch(() => false)) for (const u of new Set((await (await texts()).keys()).map(r => r.url.split('?')[0]))) { const k = u.match(/\/sura\/([^/]+)\/\d+$/)?.[1]; if (k) count[k] = (count[k] ?? 0) + 1; }
+  return new Set(Object.keys(count).filter(k => count[k] === 114));
+}
+export async function removeText(key) {
+  const cache = await texts();
+  for (const k of await cache.keys()) if (k.url.includes(`/sura/${key}/`)) await cache.delete(k);
 }
 export async function saveText(key, version, progress) {
   await each(114, 4, s => suraText(key, version, s), progress);

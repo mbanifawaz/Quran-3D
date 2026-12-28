@@ -21,21 +21,24 @@ All paths are relative, so any repository name works. `id` in `manifest.webmanif
 |---|---|---|
 | Pages, text, surah and juz index | [quran.ws](https://quran.ws/) release of the King Fahd Complex mushaf (1441 AH), CC BY 4.0. The Complex allows free use in websites and software | `quran/`: page files unmodified, `index.json` joined from the release's words by software; all SHA-256 checked |
 | Newer page releases | cdn.quran.ws, checked at start; used only if its checks pass | browser cache |
-| Tajweed colours | cdn.quran.ws, SHA-256 checked | fetched when turned on; shown lighter in night mode |
-| Recitation and timings | [mp3quran.net](https://mp3quran.net/), then [everyayah.com](https://everyayah.com/) | streamed, never stored in this repository |
+| Tajweed colours | cdn.quran.ws, SHA-256 checked | fetched when turned on, or saved whole by the download button in Settings; shown lighter in night mode |
+| Recitation and timings | [mp3quran.net](https://mp3quran.net/), then [everyayah.com](https://everyayah.com/) | streamed, or saved on the reader's device on request; never stored in this repository |
 | Tafsir al-Muyassar and the translations (78 in 58 languages) | [QuranEnc.com](https://quranenc.com/), unmodified; title and version shown with each translation | fetched, then kept on the device; saved whole by the download button in Settings |
 | three.js (MIT), quran.ws engine (MIT), fonts (OFL) | | `vendor/` |
 
 Update the bundled mushaf: `node tools/sync-quran.mjs`, then `node tools/stamp.mjs`. It stops if any digest or count
 (604 pages, 114 surahs, 6,236 ayahs, 77,432 words) is wrong. Never edit `quran/` by hand.
 
-Audio is streamed: complete recitations are far too large for this repository. MP3Quran allows copying its material
+Audio is streamed: complete recitations are far too large for this repository. Readers can save surahs of any reciter on their own
+device (Settings > Download recitations and translations); the files are kept exactly as MP3Quran sends them. MP3Quran allows copying its material
 ([its statement](https://www.mp3quran.net/eng/privacy)); EveryAyah publishes no terms on its home page.
 
 A surah that starts plays its recording from the very beginning, with whatever the reciter recorded there. Starting from another
 ayah begins at that ayah, and play after a pause goes on from the same word. Recordings are never cut or joined.
 
-The connection button in the top bar switches the app offline for testing; controls that need internet are hidden while offline.
+The connection button in the top bar switches the app offline for testing; controls that need internet are hidden while offline. Sound controls stay when at least one surah is saved.
+
+`CHANGELOG.md` is what the app shows under "What's new". Add each release there, in both languages.
 
 The last page and the bookmarks are kept on the device, so the address stays clean. A link ending in `#p=255` goes to that page once; the mushaf still starts closed if that setting is on.
 
@@ -86,7 +89,7 @@ The only religious words written in the app itself are the shahada and the title
 ## Code
 
 `js/book.js` pages, turning, camera, touch · `js/scene.js` cover, lectern, light · `js/page-art.js` draws a page ·
-`js/net.js` online/offline switch · `js/quran.js` all Quran data · `js/player.js` recitation · `js/main.js` interface · `js/i18n.js` words and credits · `sw.js` offline
+`js/net.js` online/offline switch · `js/quran.js` all Quran data · `js/player.js` recitation · `js/recitations.js` reciters, timings and saved surahs · `js/main.js` interface · `js/i18n.js` words and credits · `sw.js` offline
 
 ## Licence
 

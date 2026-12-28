@@ -2,7 +2,8 @@ import * as quran from './quran.js';
 import * as store from './store.js';
 import * as net from './net.js';
 import { Book } from './book.js';
-import { Player, reciters } from './player.js';
+import { Player } from './player.js';
+import * as sound from './recitations.js';
 import { drawPage, lift, THEMES } from './page-art.js';
 import { T, CREDITS, NOTICE } from './i18n.js';
 
@@ -309,17 +310,20 @@ async function translation() {
   return list.find(x => x.key === store.get('translation')) ?? null;
 }
 async function translationSettings() {
-  const list = await quran.translations(lang).catch(() => null), now = await translation();
+  let list = await quran.translations(lang).catch(() => null); const now = await translation();
   $('sTr').disabled = !list; if (!list) $('sTr').replaceChildren(new Option(t('needNet')));
-  if (list) {
-    // Titles are QuranEnc's own. The group heading is the browser's name for the language code, or the code itself.
-    const name = c => { try { return new Intl.DisplayNames([lang], { type: 'language' }).of(c); } catch { return c ?? ''; } };
-    const groups = new Map();
-    for (const x of list) groups.set(x.language_iso_code, [...groups.get(x.language_iso_code) ?? [], x]);
-    $('sTr').replaceChildren(new Option(t('noTranslation'), '', !now, !now), ...[...groups].map(([c, all]) => [name(c), all]).sort((a, b) => a[0].localeCompare(b[0], lang)).map(([label, all]) => {
-      const g = el('optgroup'); g.label = label; g.append(...all.map(x => new Option(x.title, x.key, x === now, x === now))); return g;
-    }));
-  }
+  if (list && !net.online()) { const have = await quran.savedTexts(); list = list.filter(x => have.has(x.key) || x === now); }
+  if (list) $('sTr').replaceChildren(new Option(t('noTranslation'), '', !now, !now), ...translationGroups(list, now));
+}
+/** Options for a translation list, under the names of their languages. */
+function translationGroups(list, now) {
+  // Titles are QuranEnc's own. The group heading is the browser's name for the language code, or the code itself.
+  const name = c => { try { return new Intl.DisplayNames([lang], { type: 'language' }).of(c); } catch { return c ?? ''; } };
+  const groups = new Map();
+  for (const x of list) groups.set(x.language_iso_code, [...groups.get(x.language_iso_code) ?? [], x]);
+  return [...groups].map(([c, all]) => [name(c), all]).sort((a, b) => a[0].localeCompare(b[0], lang)).map(([label, all]) => {
+    const g = el('optgroup'); g.label = label; g.append(...all.map(x => new Option(x.title, x.key, x === now, x === now))); return g;
+  });
 }
 async function setTranslation(key) { store.set('translation', key); await translationSettings(); offlineList(); }
 /** True when the tafsir and the chosen translation are wholly on this device. */
@@ -331,7 +335,7 @@ async function textsSaved() {
 const styleName = r => T[lang].styles[r.style] ?? r.style;
 async function loadReciters() {
   reciterList = null;
-  try { reciterList = await reciters(lang); } catch { /* offline */ }
+  try { reciterList = await sound.reciters(lang); } catch { /* offline */ }
   showReciter();
 }
 function showReciter() {
@@ -343,10 +347,11 @@ function renderReciters() {
   if (!reciterList) { $('rlist').replaceChildren(el('p', 'empty', t('needNet'))); loadReciters().then(() => reciterList && renderReciters()); return; }
   // Compared without spaces, marks, or the usual differences in Arabic spelling.
   const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u0640-\u065f\s'’-]/g, '').replace(/[ٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
-  const q = plain($('rq').value), found = reciterList.filter(r => !q || plain(r.name).includes(q) || plain(r.code).includes(q));
+  const away = !net.online(), mine = r => sound.savedList().get(r.code)?.size ?? 0;
+  const q = plain($('rq').value), found = reciterList.filter(r => (!away || mine(r)) && (!q || plain(r.name).includes(q) || plain(r.code).includes(q)));
   if (!found.length) { $('rlist').replaceChildren(el('p', 'empty', t('noResults'))); return; }
   $('rlist').replaceChildren(...found.map(r => item({
-    title: r.name, sub: styleName(r), on: r.code === player.reciter,
+    title: r.name, sub: styleName(r) + (mine(r) ? ` · ${t('allSaved').replace(/ ✓$/, '')}: ${surahCount(mine(r))}` : ''), on: r.code === player.reciter,
     go: () => { store.set('reciter', r.code); player.setReciter(r.code); showReciter(); $('dReciters').close(); },
   })));
   $('rlist').querySelector('.on')?.scrollIntoView({ block: 'center' });
@@ -423,7 +428,7 @@ async function keepAwake() {
   const want = !document.hidden && store.get('keepAwake');
   clearTimeout(keepAwake.timer);
   // Released after ten quiet minutes unless a recitation is playing.
-  if (want && !player?.playing) keepAwake.timer = setTimeout(() => { wake?.release(); wake = null; }, 600000);
+  if (want && !player?.playing && !job && !downloading) keepAwake.timer = setTimeout(() => { wake?.release(); wake = null; }, 600000);
   if (!want) { wake?.release(); wake = null; return; }
   if (keepAwake.asking || (wake && !wake.released)) return;
   keepAwake.asking = true; wake = await navigator.wakeLock?.request('screen').catch(() => null); keepAwake.asking = false;
@@ -466,20 +471,20 @@ async function offlineList() {
   const s = globalThis.caches ? await quran.saved().catch(() => null) : null;
   const app = !!navigator.serviceWorker?.controller;
   const x = await translation(), counts = await Promise.all([quran.savedText(quran.MUYASSAR), ...(x ? [quran.savedText(x.key)] : [])]).catch(() => [0]);
-  const texts = Math.min(...counts);
+  const texts = Math.min(...counts), voices = [...sound.savedList().values()].reduce((n, m) => n + m.size, 0);
   const rows = [
     ['offApp', app], ['offMine', app], ['offIndex', app && s?.index],
     ['offPages', app && s?.pages > 0, `${num(s?.pages ?? 0)} ${t('offOf')} ${num(quran.PAGES)}`],
-    ['offTajweed', app && s?.tajweed > 0, `${num(s?.tajweed ?? 0)} ${t('offViewed')}`],
-    ['offTafsir', app && texts === 114, texts ? `${num(texts)} ${t('offOf')} ${num(114)}` : t('offNo')], ['offAudio', false, t('offNo')],
+    ['offTajweed', app && s?.tajweed > 0, `${num(s?.tajweed ?? 0)} ${t('offOf')} ${num(quran.PAGES)}`],
+    ['offTafsir', app && texts === 114, texts ? `${num(texts)} ${t('offOf')} ${num(114)}` : t('offNo')], ['offAudio', app && voices > 0, voices ? surahCount(voices) : t('offNo')],
   ];
   $('offList').replaceChildren(...rows.map(([k, yes, note]) => { const li = el('li', yes ? 'yes' : ''); li.append(el('i', '', yes ? '✓' : '✕'), el('span', '', t(k))); if (note) li.append(el('small', '', note)); return li; }));
-  const all = s?.pages >= quran.PAGES && await textsSaved().catch(() => false);
-  if (!downloading) { $('offline').disabled = all; $('offline').textContent = t(all ? 'offlineDone' : 'offline'); }
+  const most = s?.pages >= quran.PAGES && await textsSaved().catch(() => false), all = most && s.tajweed >= quran.PAGES;
+  if (!downloading) { $('offline').disabled = all; $('offline').textContent = t(all ? 'offlineDone' : most ? 'offlineRest' : 'offline'); }
 }
-/** Offline hides the sound controls, but never while a recitation that is already loaded is still playing. */
+/** Offline hides the sound controls when no surah is saved, but never while a recitation that is already loaded is still playing. */
 function soundState() {
-  const none = !net.online() && !player.playing;
+  const none = !net.online() && !player.playing && !sound.savedList().size;
   document.body.classList.toggle('nosound', none);
   if (none) for (const d of ['dReciters', 'dRepeat']) if ($(d).open) $(d).close();
 }
@@ -501,11 +506,11 @@ async function switchNet() {
   if (!net.switchedOff() && !navigator.onLine) { toast(t('netDevice')); return; }
   const off = !net.switchedOff();
   await net.setOff(off);
-  if (off) { stopCinema(); player.halt(); toast(t('netOff'), t('netShow'), async () => { await openSettings(); $('offTitle').scrollIntoView({ block: 'start' }); }); }
-  else { player.setReciter(player.reciter); toast(t('netOn')); if (!reciterList) loadReciters(); }
+  if (off) { job?.ctl.abort(); if (!player.track?.saved) { stopCinema(); player.halt(); } toast(t('netOff'), t('netShow'), async () => { await openSettings(); $('offTitle').scrollIntoView({ block: 'start' }); }); }
+  else { if (!player.track?.saved) player.setReciter(player.reciter); toast(t('netOn')); if (!reciterList) loadReciters(); }
   netState(); offlineList(); book.redraw();
 }
-/** One button saves everything that may be kept: the mushaf, the tafsir and the chosen translation. */
+/** One button saves the mushaf, the tafsir, the chosen translation and the tajweed colours. Recitations have their own panel. */
 async function downloadMushaf() {
   const b = $('offline'); b.disabled = true; downloading = true;
   try {
@@ -513,19 +518,121 @@ async function downloadMushaf() {
     await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(no, 15000, new Error('the offline worker did not start')))]);
     await quran.index();
     const show = p => { b.textContent = `${t('loading')} ${num(Math.round(p * 100))}%`; }, x = await translation();
-    await quran.downloadAll(p => show(p * 0.6));
+    await quran.downloadAll(p => show(p * 0.5));
     const v = await quran.versionOf(quran.MUYASSAR);
-    if (await quran.savedText(quran.MUYASSAR, v ?? undefined) < 114) await quran.saveText(quran.MUYASSAR, v, p => show(0.6 + p * 0.2));
-    if (x) await quran.saveText(x.key, x.version, p => show(0.8 + p * 0.2));
+    if (await quran.savedText(quran.MUYASSAR, v ?? undefined) < 114) await quran.saveText(quran.MUYASSAR, v, p => show(0.5 + p * 0.2));
+    if (x) await quran.saveText(x.key, x.version, p => show(0.7 + p * 0.15));
+    await quran.downloadTajweed(p => show(0.85 + p * 0.15));
     downloading = false; await offlineList(); netState();
   } catch (e) { console.warn(e); downloading = false; b.textContent = t('offlineFail'); b.disabled = false; }
+}
+// ---------- downloads: recitations and more translations ----------
+const surahCount = n => lang !== 'ar' ? `${n} ${n === 1 ? 'surah' : 'surahs'}` : n === 1 ? 'سورة واحدة' : n === 2 ? 'سورتان' : `${num(n)} ${n % 100 >= 3 && n % 100 <= 10 ? 'سور' : 'سورة'}`;
+const amount = b => b >= 1e9 ? `${digits((b / 1e9).toFixed(1))} ${t('gb')}` : `${digits(b < 1e7 ? (b / 1e6).toFixed(1) : Math.round(b / 1e6))} ${t('mb')}`;
+const voice = code => reciterList?.find(r => r.code === code);
+const voiceName = code => { const r = voice(code); return r ? `${r.name} · ${styleName(r)}` : code; };
+let job = null, savingText = false, what = 'surah', sizeTurn = 0;
+/** The surahs that the panel asks for. A juz means every surah that has an ayah in it. */
+function wanted() {
+  if (what === 'all') return Array.from({ length: 114 }, (_, i) => i + 1);
+  const n = +$('vPick').value || 1;
+  if (what === 'surah') return [n];
+  const from = quran.atlas.juz(n).surah, next = n < 30 ? quran.atlas.juz(n + 1) : null, to = next ? next.surah - (next.ayah === 1 ? 1 : 0) : 114;
+  return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+}
+const room = async () => { const e = await navigator.storage?.estimate?.().catch(() => null); return e?.quota ? Math.max(0, e.quota - e.usage) : null; };
+/** Total size of the surahs that are still to be fetched, or null when the server does not say. */
+async function sizeOfAll(r, list, turn) {
+  let sum = 0, known = true, i = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => { while (i < list.length && known && turn === sizeTurn) { const b = await sound.sizeOf(r, list[i++]); if (b) sum += b; else known = false; } }));
+  return known ? sum : null;
+}
+function savedPicks() {
+  $('vWhat').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.what === what); b.setAttribute('aria-pressed', b.dataset.what === what); });
+  $('vPickRow').hidden = what === 'all'; $('vPickName').textContent = t(what === 'juz' ? 'juz' : 'surah');
+  const [s, a] = player.now ?? firstAyah(book.page), at = what === 'juz' ? quran.atlas.juzOf(s, a) : s;
+  if (what !== 'all') $('vPick').replaceChildren(...Array.from({ length: what === 'juz' ? 30 : 114 }, (_, i) => new Option(what === 'juz' ? `${t('juz')} ${num(i + 1)}` : `${num(i + 1)}. ${surahName(i + 1)}`, i + 1, i + 1 === at, i + 1 === at)));
+}
+async function savedState() {
+  const turn = ++sizeTurn, go = $('vGo'); $('vBar').hidden = !job;
+  for (const x of [$('vR'), $('vPick'), ...$('vWhat').children]) x.disabled = !!job;
+  go.classList.toggle('primary', !job); go.textContent = t(job ? 'cancel' : 'download'); go.disabled = !job && !voice($('vR').value);
+  if (job) return;
+  const r = voice($('vR').value), list = wanted(), left = list.filter(s => !sound.isSaved(r?.code, s));
+  if (!r) { $('vSize').textContent = t('needNet'); return; }
+  if (!left.length) { $('vSize').textContent = t('allSaved'); go.disabled = true; return; }
+  $('vSize').textContent = t('sizeWait');
+  const [size, free] = await Promise.all([sizeOfAll(r, left, turn), room()]);
+  if (turn !== sizeTurn || job) return;
+  $('vSize').textContent = [surahCount(left.length), size ? `${t('size')}: ${amount(size)}` : t('sizeUnknown'), ...(free === null ? [] : [`${t('room')}: ${amount(free)}`])].join(' · ');
+  if (size && free !== null && size > free) { $('vSize').textContent += ` · ${t('noRoom')}`; go.disabled = true; }
+}
+function savedLists() {
+  const opened = new Set([...$('vList').querySelectorAll('details[open]')].map(d => d.dataset.code));
+  const all = [...sound.savedList()].sort((a, b) => voiceName(a[0]).localeCompare(voiceName(b[0]), lang));
+  $('vList').replaceChildren(...all.map(([code, surahs]) => {
+    const d = el('details', 'saved'), head = el('summary'), total = [...surahs.values()].reduce((x, y) => x + y, 0); d.dataset.code = code; d.open = opened.has(code);
+    head.append(el('b', '', voiceName(code)), el('small', '', `${surahCount(surahs.size)} · ${amount(total)}`));
+    const wipe = el('button', 'wide', t('deleteAll'));
+    wipe.onclick = async () => { if (!wipe.sure) { wipe.sure = true; wipe.textContent = t('deleteSure'); return; } await sound.remove(code); savedChanged(); };
+    d.append(head, ...[...surahs].sort((a, b) => a[0] - b[0]).map(([s, b]) => item({ n: num(s), title: surahName(s), sub: amount(b), go: () => { $('dSaved').close(); $('dSettings').close(); store.set('reciter', code); player.setReciter(code); showReciter(); playFrom([s, 1]); }, del: async () => { await sound.remove(code, s); savedChanged(); } })), wipe);
+    return d;
+  }));
+  if (!all.length) $('vList').append(el('p', 'note', t('noneSaved')));
+}
+function savedChanged() { savedLists(); savedState(); soundState(); offlineList(); }
+async function savedTranslations() {
+  const list = await quran.translations(lang).catch(() => []), have = await quran.savedTexts(), rest = list.filter(x => !have.has(x.key) && x.key !== quran.MUYASSAR), was = $('vT').value, now = rest.find(x => x.key === was) ?? rest.find(x => x.key === store.get('translation')) ?? null;
+  $('vT').replaceChildren(...translationGroups(rest, now)); if (!savingText) { $('vTGo').disabled = !rest.length; $('vTGo').textContent = t('download'); }
+  const mine = list.filter(x => have.has(x.key) && x.key !== quran.MUYASSAR);
+  $('vTList').replaceChildren(...mine.map(x => item({ title: x.title, sub: `${t('version')} ${x.version}`, on: x.key === store.get('translation'), go: async () => { await setTranslation(x.key); savedTranslations(); }, del: async () => { await quran.removeText(x.key); savedTranslations(); offlineList(); } })));
+  if (!mine.length) $('vTList').append(el('p', 'note', t('noTexts')));
+}
+async function saveTranslation() {
+  const list = await quran.translations(lang).catch(() => []), x = list.find(x => x.key === $('vT').value), b = $('vTGo');
+  if (!x || savingText) return;
+  savingText = b.disabled = $('vT').disabled = true;
+  try { await navigator.storage?.persist?.(); await quran.saveText(x.key, x.version, p => { b.textContent = `${t('loading')} ${num(Math.round(p * 100))}%`; }); toast(t('saveDone')); }
+  catch (e) { console.warn(e); toast(t('saveFail')); }
+  savingText = $('vT').disabled = false; await savedTranslations(); offlineList();
+}
+/** Surah after surah, each one whole. Those already saved are passed over, so a stopped download goes on where it was. */
+async function saveRecitation() {
+  if (job) { job.ctl.abort(); return; }
+  const r = voice($('vR').value), list = wanted().filter(s => !sound.isSaved(r.code, s));
+  if (!list.length) return;
+  const me = job = { ctl: new AbortController() };
+  let end = 'saveDone'; $('vSize').textContent = t('loading'); savedState(); keepAwake();
+  const bar = (i, part, note) => { const p = Math.round((i + part) / list.length * 100); $('vBar').style.setProperty('--done', p + '%'); $('vBar').setAttribute('aria-valuenow', p); $('vSize').textContent = `${num(i + 1)} ${t('offOf')} ${num(list.length)} · ${surahName(list[i])}${note}`; };
+  try {
+    await navigator.storage?.persist?.();
+    for (const l of ['ar', 'en']) sound.reciters(l).catch(() => {});   // the names, for use offline in either language
+    for (const [i, s] of list.entries()) {
+      bar(i, 0, '');
+      await sound.save(r.code, s, surah(s).ayahCount, { signal: me.ctl.signal, progress: (got, all) => bar(i, all ? got / all : 0, ` · ${amount(got)}${all ? ` / ${amount(all)}` : ''}`) });
+      savedLists(); offlineList();
+    }
+  } catch (e) { console.warn(e); end = me.ctl.signal.aborted ? '' : e?.name === 'QuotaExceededError' ? 'noRoom' : 'saveFail'; }
+  job = null; $('vBar').style.setProperty('--done', '0%'); if (end) toast(t(end));
+  savedChanged(); keepAwake(); renew();
+}
+async function openSaved() {
+  open($('dSaved'));
+  if (!reciterList) await loadReciters();
+  if (!job) { $('vR').replaceChildren(...(reciterList ?? []).map(r => new Option(`${r.name} · ${styleName(r)}`, r.code, r.code === player.reciter, r.code === player.reciter))); savedPicks(); }
+  savedLists(); savedState(); savedTranslations();
+}
+function wireSaved() {
+  $('openSaved').onclick = openSaved; $('vGo').onclick = saveRecitation; $('vTGo').onclick = saveTranslation;
+  $('vR').onchange = $('vPick').onchange = savedState;
+  for (const b of $('vWhat').children) b.onclick = () => { what = b.dataset.what; savedPicks(); savedState(); };
 }
 /**
  * The app always runs its latest version. A new one is fetched in the background and takes over by itself at a quiet
  * moment: behind the loading screen, on the closed mushaf, or while the app is out of sight.
  */
 let fresh = null, stale = false, asleep = 0;
-const quiet = () => !player?.playing && !player?.loading && !downloading && !document.querySelector('dialog[open]')
+const quiet = () => !player?.playing && !player?.loading && !downloading && !job && !savingText && !document.querySelector('dialog[open]')
   && (!$('splash').classList.contains('gone') || document.hidden || (book.closed && !book.turn));
 function renew() {
   if (!(stale || fresh) || !quiet()) return;
@@ -556,6 +663,20 @@ function worker() {
 function openSettings() {
   goalText(); translationSettings(); $('ver').textContent = `${t('dataVer')}: ${quran.dataVersion()}`; open($('dSettings'));
   return offlineList();
+}
+/** What's new, read from CHANGELOG.md: "## date", then "### language", then "- line". */
+async function openNews() {
+  open($('dNews'));
+  try {
+    const text = await net.request('CHANGELOG.md').then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }), out = [];
+    for (const day of text.split(/^## /m).slice(1)) {
+      const part = day.split(/^### /m).find(p => p.startsWith(lang === 'ar' ? 'العربية' : 'English')), list = el('ul');
+      if (!part) continue;
+      list.append(...[...part.matchAll(/^- (.+)$/gm)].map(m => el('li', '', m[1])));
+      out.push(el('h3', '', new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG-u-ca-gregory' : 'en-GB', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(day.slice(0, 10)))), list);
+    }
+    $('newsList').replaceChildren(...out);
+  } catch (e) { console.warn(e); $('newsList').replaceChildren(el('p', 'empty', t('needNet'))); }
 }
 // ---------- TV remote: arrows and OK only ----------
 const tv = () => /\bTV\b|SmartTV|GoogleTV|BRAVIA|\bAFT|Tizen|Web0S/i.test(navigator.userAgent) || matchMedia('(any-pointer: none)').matches;
@@ -620,6 +741,7 @@ function wire() {
   $('openSettings').onclick = openSettings;
   $('abPlay').onclick = () => playFrom(selected); $('abLoop').onclick = () => startRepeat(selected, selected, 0);
   $('abTafsir').onclick = openTafsir; $('sTr').onchange = e => setTranslation(e.target.value);
+  for (const b of document.querySelectorAll('.news')) b.onclick = openNews;
   for (const b of document.querySelectorAll('.notice')) b.onclick = () => open($('dNotice'));
   $('tLang').onclick = () => { $('dTafsir').close(); $('openSettings').click(); $('sTr').scrollIntoView({ block: 'center' }); $('sTr').focus(); };
   $('abClose').onclick = () => select(null);
@@ -653,7 +775,7 @@ function wire() {
   $('sSleep').onchange = e => setSleep(+e.target.value);
   $('sGoal').value = store.get('goal'); $('sGoal').onchange = e => { store.set('goal', +e.target.value); goalText(); };
   $('zIn').onclick = () => book.setZoom(book.goal.zoom * 1.3); $('zOut').onclick = () => book.setZoom(book.goal.zoom / 1.3);
-  $('offline').onclick = downloadMushaf;
+  $('offline').onclick = downloadMushaf; wireSaved();
   $('openBook').onclick = () => book.open(); $('coverIndex').onclick = () => openIndex(false); $('closeTop').onclick = () => book.close(); $('closeBook').onclick = () => { $('dSettings').close(); book.close(); };
   $('view3d').onclick = () => { book.setView3d(!book.view3d); store.set('view3d', book.view3d); $('view3d').setAttribute('aria-pressed', book.view3d); };
   $('sClosed').checked = store.get('startClosed'); $('sClosed').onchange = e => store.set('startClosed', e.target.checked);
@@ -734,7 +856,7 @@ async function start() {
   // Zooming keeps following the recitation. Moving the page by hand, or turning it, stops that.
   book.addEventListener('moved', () => { if (player.playing) { following = held = false; updateFollow(); } });
   player.addEventListener('ayah', onAyah); player.addEventListener('word', onWord); player.addEventListener('state', onState); player.addEventListener('state', soundState);
-  player.addEventListener('failed', () => { stopCinema(); toast(t('audioError')); }); player.addEventListener('repeatdone', () => { stopCinema(); toast(t('repeatDone')); });
+  player.addEventListener('failed', () => { stopCinema(); toast(t(net.online() || !sound.savedList().size ? 'audioError' : 'notSaved')); }); player.addEventListener('repeatdone', () => { stopCinema(); toast(t('repeatDone')); });
   player.audio.addEventListener('timeupdate', driftCinema); book.addEventListener('closing', stopCinema);
   document.addEventListener('fullscreenchange', () => { if (wentFull && !document.fullscreenElement) stopCinema(); });   // Esc or Back left the full screen
   player.addEventListener('fallback', e => { if (!player.told) { player.told = true; toast(t(e.detail.sameReciter ? 'fallbackSame' : 'fallbackOther')); } });
@@ -744,6 +866,7 @@ async function start() {
     if (was.hifz) { hifz = true; shown = new Set(was.shown); $('hide').setAttribute('aria-pressed', true); }
   }
   onPage(); loadReciters(); covered(book.closed);
+  sound.readSaved().then(soundState);
   if (was) { if (was.selected && !book.closed) select(was.selected); nowAyah(); marks(); onState(); }
   if (store.get('tajweed') && !net.online()) setTajweed(true, true);   // online, netState() has asked already
   const gone = () => $('splash').classList.add('gone');
