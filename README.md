@@ -23,7 +23,8 @@ All paths are relative, so any repository name works. `id` in `manifest.webmanif
 | Newer page releases | cdn.quran.ws, checked at start; used only if its checks pass | browser cache |
 | Tajweed colours | cdn.quran.ws, SHA-256 checked | fetched when turned on, or saved whole by the download button in Settings; shown lighter in night mode |
 | Recitation and timings | [mp3quran.net](https://mp3quran.net/), then [everyayah.com](https://everyayah.com/) | streamed, or saved on the reader's device on request; never stored in this repository |
-| Tafsir al-Muyassar and the translations (78 in 58 languages) | [QuranEnc.com](https://quranenc.com/), unmodified; title and version shown with each translation | fetched, then kept on the device; saved whole by the download button in Settings |
+| Arabic tafsirs (al-Muyassar, al-Mukhtasar, Bayan al-Maani, an-Nafahat al-Makkiyyah), word meanings from as-Siraj, and the translations (78 in 58 languages) | [QuranEnc.com](https://quranenc.com/), unmodified; title and version shown with each translation | fetched, then kept on the device; saved whole by the download button in Settings |
+| Library of more tafsirs and books of word meanings, chosen by the reader | [Quranpedia.net](https://quranpedia.net/) API, text unmodified | read ayah by ayah; a book the reader downloads is saved surah by surah, then only the surahs Quranpedia reports as corrected are read again |
 | three.js (MIT), quran.ws engine (MIT), fonts (OFL) | | `vendor/` |
 
 Update the bundled mushaf: `node tools/sync-quran.mjs`, then `node tools/stamp.mjs`. It stops if any digest or count
@@ -40,7 +41,7 @@ The connection button in the top bar switches the app offline for testing; contr
 
 `CHANGELOG.md` is what the app shows under "What's new". Add each release there, in both languages.
 
-The last page and the bookmarks are kept on the device, so the address stays clean. A link ending in `#p=255` goes to that page once; the mushaf still starts closed if that setting is on.
+Several named readings can run side by side; each keeps its own page, moves on with the page turns, and is left in place by a far jump. The last page, the readings and the bookmarks are kept on the device, so the address stays clean. A link ending in `#p=255` goes to that page once; the mushaf still starts closed if that setting is on.
 
 ## Controls
 
@@ -97,4 +98,4 @@ The app's own code is under the [MIT licence](LICENSE). That licence does not co
 
 - `quran/`: Quran pages, surah names and other data, see [quran/NOTICE.md](quran/NOTICE.md)
 - `vendor/`: three.js, the quran.ws engine and fonts, each with its licence beside it
-- recitations, tafsir and translations loaded from MP3Quran, EveryAyah and QuranEnc
+- recitations, tafsir and translations loaded from MP3Quran, EveryAyah, QuranEnc and Quranpedia

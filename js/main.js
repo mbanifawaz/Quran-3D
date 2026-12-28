@@ -4,6 +4,7 @@ import * as net from './net.js';
 import { Book } from './book.js';
 import { Player } from './player.js';
 import * as sound from './recitations.js';
+import * as library from './library.js';
 import { drawPage, lift, THEMES } from './page-art.js';
 import { T, CREDITS, NOTICE } from './i18n.js';
 
@@ -81,10 +82,10 @@ const marked = () => book.visiblePages().find(p => store.get('bookmarks').some(b
 function onPage() {
   if (book.closed) return coverText();
   const n = book.page, [s, a] = here();
-  store.set('page', n);
+  store.set('page', n); moveReading(n);
   $('surahName').replaceChildren(el('i', '', lang === 'ar' ? 'سورة ' : 'Surah '), surahName(s));
   const juz = num(quran.atlas.juzOf(s, a));
-  $('where').replaceChildren(el('span', 'long', `${t('page')} ${num(n)} · ${t('juz')} ${juz}`), el('span', 'short', `${t('pageShort')} ${num(n)} · ${t('juzShort')} ${juz}`));
+  $('where').replaceChildren(el('span', 'long', `${t('page')} ${num(n)} · ${t('juz')} ${juz}${reading() ? ` · ${reading().name}` : ''}`), el('span', 'short', `${t('pageShort')} ${num(n)} · ${t('juzShort')} ${juz}`));
   $('bookmark').setAttribute('aria-pressed', !!marked());
   clearTimeout(dwell); dwell = setTimeout(countRead, 12000);
   if (selected && !book.visiblePages().includes(quran.atlas.pageOf(...selected))) select(null);   // its page was turned away
@@ -108,12 +109,15 @@ function creditsReel() {
 /** The closed mushaf offers the last page and the newest bookmarks. */
 function coverText() {
   const n = book.page, [s] = here();
-  $('continueAt').textContent = `${lang === 'ar' ? 'سورة ' : 'Surah '}${surahName(s)} · ${t('page')} ${num(n)}`;
-  $('coverMarks').replaceChildren(...store.get('bookmarks').slice(0, 3).map(b => {
+  const now = reading();
+  $('continueAt').textContent = `${now ? now.name + ' · ' : ''}${lang === 'ar' ? 'سورة ' : 'Surah '}${surahName(s)} · ${t('page')} ${num(n)}`;
+  // The other readings come first, then the newest bookmarks.
+  const others = store.get('readings').filter(r => r !== now && r.id !== now?.id).slice(0, 4);
+  $('coverMarks').replaceChildren(...[...others, ...store.get('bookmarks').slice(0, Math.max(0, 3 - others.length))].map(b => {
     const k = el('button'), i = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    u.setAttribute('href', '#i-mark'); i.append(u);
-    k.append(i, el('span', '', b.s ? refText(b.s, b.a) : `${surahName(firstAyah(b.page)[0])} · ${t('page')} ${num(b.page)}`));
-    k.onclick = () => { pick(b.page, b.s ? [b.s, b.a] : null); if (b.s) book.addEventListener('opened', () => select([b.s, b.a]), { once: true }); if (b.page === book.page) book.open(); else book.go(b.page); };
+    u.setAttribute('href', b.id ? '#i-book' : '#i-mark'); i.append(u);
+    k.append(i, el('span', '', b.id ? `${b.name} · ${t('page')} ${num(b.page)}` : b.s ? refText(b.s, b.a) : `${surahName(firstAyah(b.page)[0])} · ${t('page')} ${num(b.page)}`));
+    k.onclick = () => { if (b.id) { openReading(b); return; } leaveReading(b.page); pick(b.page, b.s ? [b.s, b.a] : null); if (b.s) book.addEventListener('opened', () => select([b.s, b.a]), { once: true }); if (b.page === book.page) book.open(); else book.go(b.page); };
     return k;
   }));
 }
@@ -147,7 +151,7 @@ function pick(page, ayah = null) {
   nowAyah();
 }
 const startAt = () => selected ?? (picked ? null : player.now) ?? here();
-function userGo(n, ayah = null) { asked = null; held = false; following = !player.playing; pick(n, ayah); book.go(n); }
+function userGo(n, ayah = null) { leaveReading(n); asked = null; held = false; following = !player.playing; pick(n, ayah); book.go(n); }
 function userStep(d) { held = false; following = !player.playing; book.step(d); }
 function updateFollow() {
   const now = player?.now;
@@ -201,6 +205,48 @@ function bare(on) {
 function toggleHifz() {
   hifz = !hifz; shown.clear(); select(null); $('hide').setAttribute('aria-pressed', hifz);
   if (hifz) toast(t('hifzHint'));
+}
+
+// ---------- readings: several places, each moving on by itself ----------
+const reading = () => { const id = store.get('reading'); return id === null ? null : store.get('readings').find(r => r.id === id) ?? null; };
+/** Turning the pages moves the open reading. */
+function moveReading(n) {
+  const r = reading();
+  if (!r || r.page === n) return;
+  if (Math.abs(n - r.page) > 10) { leaveReading(n); return; }   // brought here by something else, such as a recitation of another place
+  store.set('readings', store.get('readings').map(x => x.id === r.id ? { ...x, page: n, at: Date.now() } : x));
+}
+/** Going to a far page leaves the open reading, so that its place is not lost. */
+function leaveReading(n) {
+  const r = reading();
+  if (!r || Math.abs(n - r.page) <= 2) return;
+  store.set('reading', null);
+  toast(`${t('readingKept')} «${r.name}»: ${t('page')} ${num(r.page)}`, t('goBack'), () => openReading(r));
+}
+function openReading({ id }) {
+  store.set('reading', id); const { page } = reading();
+  if (page !== book.page) userGo(page); else if (book.closed) book.open(); else onPage();
+}
+function addReading(name) {
+  const list = store.get('readings'), id = Math.max(Date.now(), ...list.map(r => r.id + 1));
+  store.set('readings', [{ id, name: name.trim() || `${t('readingName')} ${num(list.length + 1)}`, page: book.page, at: id }, ...list]); store.set('reading', id);
+  onPage(); toast(`${reading().name}: ${t('readingOn')}`);
+}
+function removeReading(r) {
+  const before = store.get('readings'), open = store.get('reading');
+  store.set('readings', before.filter(x => x.id !== r.id)); if (open === r.id) store.set('reading', null);
+  onPage();
+  toast(`${t('removed')}: ${r.name}`, t('undo'), () => { store.set('readings', [r, ...store.get('readings')]); if (open === r.id && Math.abs(book.page - r.page) <= 2) store.set('reading', r.id); onPage(); if ($('dIndex').open) renderIndex(); });
+}
+/** The list of readings, with a field for a new one. */
+function readingRows() {
+  const form = el('form', 'newread'), name = el('input'), add = el('button', 'primary', t('newReading')), now = reading();
+  name.type = 'text'; name.maxLength = 30; name.autocomplete = 'off'; name.placeholder = t('readingHint'); name.setAttribute('aria-label', t('readingHint'));
+  form.append(name, add); form.onsubmit = e => { e.preventDefault(); addReading(name.value); renderIndex(); };
+  return [el('h3', '', t('readings')), el('p', 'note', t('readingsNote')), form, ...[...store.get('readings')].sort((a, b) => b.at - a.at).map(r => item({
+    title: r.name, sub: `${surahName(firstAyah(r.page)[0])} · ${t('page')} ${num(r.page)} · ${num(Math.round(r.page / 6.04))}%`, on: r.id === now?.id,
+    go: () => { $('dIndex').close(); openReading(r); }, del: () => { removeReading(r); renderIndex(); document.querySelector('[data-tab=marks]').focus(); },
+  }))];
 }
 
 // ---------- bookmarks ----------
@@ -280,7 +326,7 @@ function renderIndex() {
   }));
   if (tab === 'marks') {
     const m = store.get('bookmarks');
-    list.replaceChildren(...(m.length ? m.map(b => item({
+    list.replaceChildren(...readingRows(), el('h3', '', t('pageMarks')), ...(m.length ? m.map(b => item({
       title: b.s ? refText(b.s, b.a) : `${t('page')} ${num(b.page)}`, sub: `${b.s ? `${t('page')} ${num(b.page)}` : surahName(firstAyah(b.page)[0])} · ${new Date(b.at).toLocaleDateString(lang === 'ar' ? 'ar-JO-u-nu-arab' : 'en-GB')}`,
       go: jump(b.page, b.s ? [b.s, b.a] : null), del: () => { store.set('bookmarks', store.get('bookmarks').filter(x => x.at !== b.at)); renderIndex(); onPage(); ($('list').querySelector('.del') ?? document.querySelector('[data-tab=marks]')).focus(); },
     })) : [el('p', 'empty', t('noMarks'))]));
@@ -308,19 +354,58 @@ function openIndex(focus) {
   $('q').value = ''; $('pageSlider').value = book.page; $('pageLabel').textContent = `${t('page')} ${num(book.page)}`;
   open($('dIndex')); renderIndex(); if (focus) $('q').focus(); else $('dIndex').querySelector('.x').focus(); }
 
+/** Keys of the books that are shown with an ayah. Until the reader chooses: al-Muyassar, and in Arabic the word meanings too. */
+const chosen = () => store.get('books') ?? (lang === 'ar' ? [quran.WORDS, quran.MUYASSAR] : [quran.MUYASSAR]);
+const books = () => quran.BOOKS.filter(b => chosen().includes(b.key));   // those of QuranEnc
+/** The buttons over a tafsir: QuranEnc's books and those the reader added from Quranpedia. Word meanings come first. */
+const onShelf = () => [...quran.BOOKS, ...store.get('shelf')].sort((a, b) => !!b.words - !!a.words);
+function setBook(key, on) {
+  const now = chosen().filter(k => k !== key);
+  store.set('books', on ? [...now, key] : now); offlineList(); netState();
+  if (on) renewDownloads();   // a mushaf that is kept whole keeps QuranEnc's chosen books too
+}
+/** What a book says on an ayah, as nodes: {nodes, version}. */
+async function bookText(b, s, a) {
+  if (b.id) {
+    const { text, version } = await library.read(b.id, s, a);
+    return { nodes: text.trim() ? [text.trim()] : [], version };
+  }
+  const { rows, version } = await quran.readText(b.key, s), text = rows[a - 1][0];
+  if (!text.trim()) return { nodes: [], version };
+  // Each line of the word meanings is "word: meaning". Only the look changes, not the text.
+  return { version, nodes: !b.words ? [text] : text.split('\n').flatMap((line, i) => { const n = line.indexOf(':'); return [i ? '\n' : '', el('b', '', n < 0 ? '' : line.slice(0, n)), n < 0 ? line : line.slice(n)]; }) };
+}
 async function openTafsir() {
   if (!selected) return;
-  const [s, a] = selected, key = `${s}:${a}`, mine = () => $('dTafsir').dataset.key === key;
-  const edition = el('span'); $('dTafsir').dataset.key = key; $('tRef').textContent = refText(s, a);
+  const [s, a] = selected, key = `${s}:${a}`, run = String(Math.random()), mine = () => $('dTafsir').dataset.run === run;
+  $('dTafsir').dataset.run = run; $('tRef').textContent = refText(s, a);
   for (const id of ['tText', 'tEn', 'tNotes', 'tName', 'tSource']) $(id).textContent = '';
-  $('tAr').textContent = t('loading'); open($('dTafsir'));
+  const shelf = onShelf(), keys = chosen(), more = el('button', '', t('moreBooks'));
+  more.onclick = openBooks; more.setAttribute('aria-haspopup', 'dialog');
+  $('tPick').replaceChildren(...shelf.map(b => {
+    const on = keys.includes(b.key), x = el('button', on ? 'on' : '', (b.short ?? b.title)[lang]); x.setAttribute('aria-pressed', on);
+    x.onclick = () => { const i = [...$('tPick').children].indexOf(x); setBook(b.key, !on); openTafsir(); $('tPick').children[i].focus(); };
+    return x;
+  }), more);
+  const from = { enc: el('span', '', t('trSource')), qp: el('span', '', t('qpSource')) };
+  $('tSource').append(from.enc, from.qp); from.qp.hidden = true;
+  $('tBooks').replaceChildren(...shelf.filter(b => keys.includes(b.key)).map(b => {
+    const box = el('section'), head = el('h3', '', b.title[lang]), text = el('p', '', t('loading')), edition = el('span'), page = el('a', '', b.title[lang]), by = b.id ? from.qp : from.enc;
+    if (b.author?.[lang]) head.append(el('small', '', ` · ${b.author[lang]}`));
+    text.lang = b.lang ?? 'ar'; text.dir = b.dir ?? 'rtl'; box.append(head, text);
+    page.href = b.id ? library.page(b.id) : quran.bookPage(b.key); page.target = '_blank'; page.rel = 'noopener'; by.hidden = false; by.append(' · ', page, edition);
+    bookText(b, s, a).then(({ nodes, version }) => {
+      if (!mine()) return;
+      if (version) edition.textContent = ` · ${t(b.id ? 'savedOn' : 'version')} ${version}`;
+      if (nodes.length) text.replaceChildren(...nodes); else if (b.words) box.hidden = true; else text.textContent = t('noText');   // most ayahs have no rare word
+    }).catch(e => { console.warn(e); if (mine()) text.textContent = t('needNet'); });
+    return box;
+  }));
+  open($('dTafsir'));
   quran.index().then(d => { if (mine()) $('tText').textContent = d.byKey.get(key)[3]; }).catch(() => {});
-  quran.readText(quran.MUYASSAR, s).then(x => { if (mine()) { $('tAr').textContent = x.rows[a - 1][0]; if (x.version) edition.textContent = ` · ${t('version')} ${x.version}`; } }).catch(() => { if (mine()) $('tAr').textContent = t('needNet'); });
   const x = await translation();
   if (!mine()) return;
   if (!x && store.get('translation') && !net.online()) { $('tName').textContent = t('translation'); $('tEn').dir = 'auto'; $('tEn').textContent = t('needNet'); }
-  const page = el('a', '', t('muyassar')); page.href = quran.MUYASSAR_PAGE; page.target = '_blank'; page.rel = 'noopener';
-  $('tSource').append(`${t('trSource')} · `, page, edition);
   if (!x) return;
   $('tName').textContent = x.title; $('tEn').textContent = t('loading');
   for (const e of [$('tEn'), $('tNotes')]) { e.dir = x.direction === 'rtl' || x.direction === 'ltr' ? x.direction : 'auto'; e.lang = x.language_iso_code ?? ''; }
@@ -328,7 +413,7 @@ async function openTafsir() {
     const { rows, version } = await quran.readText(x.key, s);
     if (!mine()) return;
     [$('tEn').textContent, $('tNotes').textContent] = rows[a - 1];
-    $('tSource').append(` · ${x.title}${version ? ` · ${t('version')} ${version}` : ''}`);
+    from.enc.append(` · ${x.title}${version ? ` · ${t('version')} ${version}` : ''}`);
   } catch { if (mine()) $('tEn').textContent = t('needNet'); }
 }
 /** The chosen translation, or null when none is chosen or QuranEnc no longer has it. */
@@ -355,8 +440,9 @@ function translationGroups(list, now) {
 async function setTranslation(key) { store.set('translation', key); await translationSettings(); offlineList(); }
 /** True when the tafsir and the chosen translation are wholly on this device. */
 async function textsSaved() {
-  const x = await translation(), v = await quran.versionOf(quran.MUYASSAR);
-  return await quran.savedText(quran.MUYASSAR, v ?? undefined) === 114 && (!x || await quran.savedText(x.key, x.version) === 114);
+  const x = await translation();
+  for (const b of books()) if (await quran.savedText(b.key, await quran.versionOf(b.key) ?? undefined) !== 114) return false;
+  return !x || await quran.savedText(x.key, x.version) === 114;
 }
 // ---------- recitation ----------
 const styleName = r => T[lang].styles[r.style] ?? r.style;
@@ -370,10 +456,10 @@ function showReciter() {
   const code = player.by ?? player.reciter, r = reciterList?.find(r => r.code === code);
   $('reciterName').textContent = r ? r.name : reciterList || player.by ? code : t('reciters');
 }
+/** For comparing names: without spaces, marks, or the usual differences in Arabic spelling. */
+const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u0640-\u065f\s'’-]/g, '').replace(/[ٱأإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
 function renderReciters() {
   if (!reciterList) { $('rlist').replaceChildren(el('p', 'empty', t('needNet'))); loadReciters().then(() => reciterList && renderReciters()); return; }
-  // Compared without spaces, marks, or the usual differences in Arabic spelling.
-  const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u0640-\u065f\s'’-]/g, '').replace(/[ٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
   const away = !net.online(), mine = r => sound.savedList().get(r.code)?.size ?? 0;
   const q = plain($('rq').value), found = reciterList.filter(r => (!away || mine(r)) && (!q || plain(r.name).includes(q) || plain(r.code).includes(q)));
   if (!found.length) { $('rlist').replaceChildren(el('p', 'empty', t('noResults'))); return; }
@@ -455,7 +541,7 @@ async function keepAwake() {
   const want = !document.hidden && store.get('keepAwake');
   clearTimeout(keepAwake.timer);
   // Released after ten quiet minutes unless a recitation is playing.
-  if (want && !player?.playing && !job && !downloading) keepAwake.timer = setTimeout(() => { wake?.release(); wake = null; }, 600000);
+  if (want && !player?.playing && !job && !bookJob && !downloading) keepAwake.timer = setTimeout(() => { wake?.release(); wake = null; }, 600000);
   if (!want) { wake?.release(); wake = null; return; }
   if (keepAwake.asking || (wake && !wake.released)) return;
   keepAwake.asking = true; wake = await navigator.wakeLock?.request('screen').catch(() => null); keepAwake.asking = false;
@@ -494,11 +580,15 @@ if (!standalone && (/iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test
   $('iosHint').hidden = false;
 
 let downloading = false;
+async function saveBook(key, progress = () => {}) {
+  const v = await quran.versionOf(key);
+  if (await quran.savedText(key, v ?? undefined) < 114) await quran.saveText(key, v, progress);
+}
 async function offlineList() {
   const s = globalThis.caches ? await quran.saved().catch(() => null) : null;
   const app = !!navigator.serviceWorker?.controller;
-  const x = await translation(), counts = await Promise.all([quran.savedText(quran.MUYASSAR), ...(x ? [quran.savedText(x.key)] : [])]).catch(() => [0]);
-  const texts = Math.min(...counts), voices = [...sound.savedList().values()].reduce((n, m) => n + m.size, 0);
+  const x = await translation(), counts = await Promise.all([...books(), ...(x ? [x] : [])].map(b => quran.savedText(b.key))).catch(() => [0]);
+  const texts = counts.length ? Math.min(...counts) : 0, voices = [...sound.savedList().values()].reduce((n, m) => n + m.size, 0);
   const rows = [
     ['offApp', app], ['offMine', app], ['offIndex', app && s?.index],
     ['offPages', app && s?.pages > 0, `${num(s?.pages ?? 0)} ${t('offOf')} ${num(quran.PAGES)}`],
@@ -520,7 +610,7 @@ function netState() {
   const on = net.online(), b = $('net');
   document.body.classList.toggle('nonet', !on); soundState();
   if (on) document.body.classList.remove('notafsir');
-  else quran.savedText(quran.MUYASSAR).catch(() => 0).then(n => document.body.classList.toggle('notafsir', !net.online() && !n));
+  else Promise.all([...quran.BOOKS.map(b => quran.savedText(b.key)), library.saved().then(m => m.size)]).catch(() => []).then(n => document.body.classList.toggle('notafsir', !net.online() && !n.some(Boolean)));
   if (on) document.body.classList.remove('notajweed');
   else quran.saved().catch(() => null).then(s => document.body.classList.toggle('notajweed', !net.online() && !scheme && !s?.tajweed));
   if (on && store.get('tajweed') && !scheme && book) setTajweed(true, true);
@@ -533,7 +623,7 @@ async function switchNet() {
   if (!net.switchedOff() && !navigator.onLine) { toast(t('netDevice')); return; }
   const off = !net.switchedOff();
   await net.setOff(off);
-  if (off) { job?.ctl.abort(); if (!player.track?.saved) { stopCinema(); player.halt(); } toast(t('netOff'), t('netShow'), async () => { await openSettings(); $('offTitle').scrollIntoView({ block: 'start' }); }); }
+  if (off) { job?.ctl.abort(); if (!player.track?.saved) { stopCinema(); player.halt(); } toast(t('netOff'), t('netShow'), async () => { await openSettings(); $('offFold').open = true; $('offTitle').scrollIntoView({ block: 'start' }); }); }
   else { if (!player.track?.saved) player.setReciter(player.reciter); toast(t('netOn')); if (!reciterList) loadReciters(); }
   netState(); offlineList(); book.redraw();
 }
@@ -546,8 +636,7 @@ async function downloadMushaf() {
     await quran.index();
     const show = p => { b.textContent = `${t('loading')} ${num(Math.round(p * 100))}%`; }, x = await translation();
     await quran.downloadAll(p => show(p * 0.5));
-    const v = await quran.versionOf(quran.MUYASSAR);
-    if (await quran.savedText(quran.MUYASSAR, v ?? undefined) < 114) await quran.saveText(quran.MUYASSAR, v, p => show(0.5 + p * 0.2));
+    for (const [i, b] of books().entries()) await saveBook(b.key, p => show(0.5 + (i + p) / books().length * 0.2));
     if (x) await quran.saveText(x.key, x.version, p => show(0.7 + p * 0.15));
     await quran.downloadTajweed(p => show(0.85 + p * 0.15));
     downloading = false; await offlineList(); netState(); renewDownloads();
@@ -559,7 +648,7 @@ async function downloadMushaf() {
  */
 let renewing = false;
 async function renewDownloads() {
-  if (renewing || downloading || savingText || !net.online() || navigator.connection?.saveData) return;
+  if (renewing || downloading || savingText || bookJob || !net.online() || navigator.connection?.saveData) return;
   renewing = true;
   try {
     const s = await quran.saved(), whole = store.get('whole'), now = { pages: whole.pages || s.pages >= quran.PAGES, tajweed: whole.tajweed || s.tajweed >= quran.PAGES };
@@ -567,10 +656,12 @@ async function renewDownloads() {
     if (now.pages && s.pages < quran.PAGES) await quran.downloadAll(() => {});
     if (now.tajweed && s.tajweed < quran.PAGES) await quran.downloadTajweed(() => {});
     await quran.savePagesOf(new Set([...sound.savedList().values()].flatMap(x => [...x.keys()])));   // a recitation comes with its pages
+    if (now.pages) for (const b of books()) await saveBook(b.key);
     for (const key of await quran.savedTexts()) {
       const v = await quran.versionOf(key);
       if (v && await quran.savedText(key, v) < 114) await quran.saveText(key, v, () => {});
     }
+    if (Date.now() - store.get('booksChecked') > 864e5) { await library.renew(ayahCounts()); store.set('booksChecked', Date.now()); }
   } catch (e) { console.warn('downloads will be renewed later', e); }
   renewing = false;
 }
@@ -671,7 +762,62 @@ async function openSaved() {
   if (!job) { $('vR').replaceChildren(...(reciterList ?? []).map(r => new Option(`${r.name} · ${styleName(r)}`, r.code, r.code === player.reciter, r.code === player.reciter))); savedPicks(); }
   savedLists(); savedState(); savedTranslations();
 }
+// ---------- the library: tafsirs and books of word meanings ----------
+let bookJob = null, bookTurn = 0;
+const ayahCounts = () => quran.atlas.surahs().map(s => s.ayahCount);
+async function openBooks() { open($('dBooks')); $('bq').value = ''; await renderBooks(); }
+async function renderBooks() {
+  const turn = ++bookTurn;
+  if (!$('blist').childElementCount) $('blist').replaceChildren(el('p', 'empty', t('loading')));
+  const [more, have, texts] = await Promise.all([library.books().catch(() => null), library.saved(), quran.savedTexts()]);
+  if (turn !== bookTurn) return;
+  const all = [...quran.BOOKS, ...more ?? store.get('shelf')], away = !net.online(), q = plain($('bq').value), keys = chosen(), kept = b => b.id ? have.has(b.id) : texts.has(b.key);
+  const found = all.filter(b => (!away || kept(b)) && (!q || [b.title.ar, b.title.en, b.author?.ar, b.author?.en, b.short?.ar].some(x => x && plain(x).includes(q))));
+  const row = b => {
+    const mine = kept(b), busy = bookJob?.key === b.key, size = mine ? have.get(b.id)?.bytes : b.bytes;
+    const r = item({
+      title: b.title[lang], on: keys.includes(b.key), go: () => { shelve(b, !chosen().includes(b.key)); renderBooks(); },
+      sub: [b.author?.[lang], b.id ? 'Quranpedia' : 'QuranEnc', mine && t('isSaved'), size && (mine ? amount(size) : `${t('approx')} ${amount(size)}`)].filter(Boolean).join(' · '),
+      del: mine && !busy ? async () => { if (b.id) await library.remove(b.id); else await quran.removeText(b.key); offlineList(); netState(); renderBooks(); } : null,
+    });
+    r.querySelector('button').setAttribute('aria-pressed', keys.includes(b.key));
+    if (!mine && !away) {
+      const get = el('button', 'icon'); get.innerHTML = `<svg><use href="#i-${busy ? 'x' : 'down'}"/></svg>`; get.setAttribute('aria-label', `${t(busy ? 'cancel' : 'download')}: ${b.title[lang]}`);
+      get.disabled = !!bookJob && !busy; get.onclick = () => busy ? bookJob.ctl.abort() : saveBookOf(b); r.append(get);
+      if (busy) { bookJob.note = r.querySelector('small'); bookJob.note.className = 'busy'; bookJob.show(); }
+    }
+    return r;
+  };
+  const group = (name, list) => list.length ? [el('h3', '', t(name)), ...list.map(row)] : [], arabic = b => (b.lang ?? 'ar') === 'ar', top = $('blist').scrollTop;
+  $('blist').replaceChildren(el('p', 'note', t(more || away ? 'booksNote' : 'needNet')), ...group('wordBooks', found.filter(b => b.words)), ...group('tafsirBooks', found.filter(b => !b.words && arabic(b))), ...group('otherBooks', found.filter(b => !b.words && !arabic(b))), ...found.length ? [] : [el('p', 'empty', t('noResults'))]);
+  $('blist').scrollTop = top;
+}
+/** Show a book with the ayahs, or stop showing it. */
+function shelve(b, on) {
+  if (b.id) store.set('shelf', [...store.get('shelf').filter(x => x.key !== b.key), ...on ? [b] : []]);
+  setBook(b.key, on);
+}
+async function saveBookOf(b) {
+  if (bookJob) return;
+  const free = await room();
+  if (free !== null && b.bytes * 1.5 > free) { toast(t('noRoom')); return; }
+  const me = bookJob = { key: b.key, ctl: new AbortController(), part: 0, show: () => { if (me.note) me.note.textContent = `${t('loading')} ${num(Math.round(me.part * 100))}%`; } }, progress = p => { me.part = p; me.show(); };
+  let end = 'saveDone'; renderBooks(); keepAwake();
+  try {
+    await navigator.storage?.persist?.();
+    if (b.id) await library.save(b.id, ayahCounts(), { progress, signal: me.ctl.signal }); else await saveBook(b.key, p => { me.ctl.signal.throwIfAborted(); progress(p); });
+    if (!chosen().includes(b.key)) shelve(b, true);
+  } catch (e) { console.warn(e); end = me.ctl.signal.aborted ? '' : e?.name === 'QuotaExceededError' ? 'noRoom' : 'saveFail'; }
+  bookJob = null; if (end) toast(t(end));
+  offlineList(); netState(); renderBooks(); keepAwake(); renew();
+}
 function wireSaved() {
+  $('openBooks').onclick = $('sBooks').onclick = openBooks; $('sReciter').onclick = () => $('openReciters').click();
+  $('dReciters').addEventListener('close', () => { $('sReciter').textContent = $('reciterName').textContent; });
+  const size = () => { const v = store.get('textSize'); document.documentElement.style.setProperty('--text', v); for (const b of $('sizes').children) { b.classList.toggle('on', +b.dataset.size === v); b.setAttribute('aria-pressed', +b.dataset.size === v); } };
+  for (const b of $('sizes').children) b.onclick = () => { store.set('textSize', +b.dataset.size); size(); };
+  size(); $('bq').oninput = renderBooks;
+  $('dBooks').addEventListener('close', () => { if ($('dTafsir').open) openTafsir(); });
   $('openSaved').onclick = openSaved; $('vGo').onclick = saveRecitation; $('vTGo').onclick = saveTranslation;
   $('vR').onchange = $('vPick').onchange = savedState;
   for (const b of $('vWhat').children) b.onclick = () => { what = b.dataset.what; savedPicks(); savedState(); };
@@ -681,7 +827,7 @@ function wireSaved() {
  * moment: behind the loading screen, on the closed mushaf, or while the app is out of sight.
  */
 let fresh = null, stale = false, asleep = 0;
-const quiet = () => !player?.playing && !player?.loading && !downloading && !job && !savingText && !document.querySelector('dialog[open]')
+const quiet = () => !player?.playing && !player?.loading && !downloading && !job && !bookJob && !savingText && !document.querySelector('dialog[open]')
   && (!$('splash').classList.contains('gone') || document.hidden || (book.closed && !book.turn));
 function renew() {
   if (!(stale || fresh) || !quiet()) return;
@@ -710,6 +856,7 @@ function worker() {
 }
 
 function openSettings() {
+  $('closeBook').hidden = book.closed; $('sReciter').textContent = $('reciterName').textContent;
   goalText(); translationSettings(); $('ver').textContent = `${t('dataVer')}: ${quran.dataVersion()}`; open($('dSettings'));
   return offlineList();
 }
@@ -787,7 +934,7 @@ function wire() {
   $('bookmark').onclick = () => toggleMark({ page: marked() ?? book.page });
   $('night').onclick = () => setTheme(theme === 'night' ? store.get('dayTheme') ?? 'light' : 'night');
   $('hide').onclick = toggleHifz; $('follow').onclick = () => { following = true; onAyah(); };
-  $('openSettings').onclick = openSettings;
+  $('openSettings').onclick = document.querySelector('.settings').onclick = openSettings;
   $('abPlay').onclick = () => playFrom(selected); $('abLoop').onclick = () => startRepeat(selected, selected, 0);
   $('abTafsir').onclick = openTafsir; $('sTr').onchange = e => setTranslation(e.target.value);
   for (const b of document.querySelectorAll('.news')) b.onclick = openNews;

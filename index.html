@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.quran.ws https://*.mp3quran.net https://quranenc.com; media-src data: blob: https://*.mp3quran.net https://everyayah.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.quran.ws https://*.mp3quran.net https://quranenc.com https://quranpedia.net https://api.quranpedia.net; media-src data: blob: https://*.mp3quran.net https://everyayah.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>المصحف ثلاثي الأبعاد</title>
 <meta name="description" content="مصحف المدينة ثلاثي الأبعاد مع التلاوة · A 3D Madinah mushaf with recitation">
 <meta name="theme-color" content="#0f2a24">
@@ -38,7 +38,7 @@
 <button id="prev" class="turn" data-label="prevPage"><svg><use href="#i-right"/></svg></button>
 <button id="view3d" class="float icon" data-label="view3d" aria-pressed="true"><svg><use href="#i-cube"/></svg></button>
 <div id="shahada" lang="ar" dir="rtl" role="img" aria-label="أشهد أن لا إله إلا الله وأشهد أن محمدا رسول الله"><i></i><p><span>أَشْهَدُ أَنْ</span> <span>لَا إِلٰهَ إِلَّا اللّٰهُ</span> <span>وَأَشْهَدُ أَنَّ</span> <span>مُحَمَّدًا رَسُولُ اللّٰهِ</span></p><i></i></div>
-<div id="cover"><button id="openBook"><b data-t="continueAt"></b><span id="continueAt"></span></button><div class="more"><div id="coverMarks"></div></div><small data-t="createdBy"></small><div class="links"><button class="notice" data-t="notice" aria-haspopup="dialog"></button><button class="news" data-t="news" aria-haspopup="dialog"></button></div></div>
+<div id="cover"><button id="openBook"><b data-t="continueAt"></b><span id="continueAt"></span></button><div class="more"><div id="coverMarks"></div></div><small data-t="createdBy"></small><div class="links"><button class="settings" data-t="settings" aria-haspopup="dialog"></button><button class="notice" data-t="notice" aria-haspopup="dialog"></button><button class="news" data-t="news" aria-haspopup="dialog"></button></div></div>
 <aside id="reel" class="reel" data-label="sources"><div class="glass"><div id="reelRoll" class="roll"></div></div></aside>
 <button id="follow" class="chip" hidden data-t="backToAyah"></button>
 
@@ -89,40 +89,47 @@
 
 <dialog id="dTafsir" class="panel sheet">
   <header><h2 id="tRef"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
-  <div class="scroll"><p id="tText" class="quran" lang="ar" dir="rtl"></p><h3 data-t="muyassar"></h3><p id="tAr" lang="ar" dir="rtl"></p><h3 id="tName"></h3><p id="tEn"></p><p id="tNotes" class="foot"></p><button id="tLang" class="wide" data-t="pickTranslation"></button><small id="tSource"></small><p class="note" data-t="meanings"></p></div>
+  <div class="scroll"><p id="tText" class="quran" lang="ar" dir="rtl"></p><div id="tPick" class="row chips" role="group" data-label="booksTitle"></div><div id="tBooks"></div><h3 id="tName"></h3><p id="tEn"></p><p id="tNotes" class="foot"></p><button id="tLang" class="wide" data-t="pickTranslation"></button><small id="tSource"></small><p class="note" data-t="meanings"></p></div>
 </dialog>
 
 <dialog id="dSettings" class="panel side">
   <header><h2 data-t="settings"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
   <div class="scroll">
+    <h3 data-t="gLook"></h3>
     <div class="row chips" id="themes"><button data-theme="light" data-t="light"></button><button data-theme="sepia" data-t="sepia"></button><button data-theme="night" data-t="nightMode"></button></div>
     <div class="row chips" id="langs"><button data-lang="ar" lang="ar">العربية</button><button data-lang="en" lang="en">English</button></div>
-    <label class="opt"><span data-t="turn3d"></span><input type="checkbox" role="switch" id="sTurn"></label>
-    <label class="opt"><span data-t="startClosed"></span><input type="checkbox" role="switch" id="sClosed"></label>
+    <div class="opt"><span data-t="textSize"></span><span class="pair" id="sizes" role="group" data-label="textSize"><button class="icon" data-size="1" data-label="sizeS">أ</button><button class="icon" data-size="1.25" data-label="sizeM">أ</button><button class="icon" data-size="1.5" data-label="sizeL">أ</button></span></div>
+    <h3 data-t="gRead"></h3>
     <label class="opt" data-needs="tajweed"><span data-t="tajweed"></span><input type="checkbox" role="switch" id="sTajweed"></label>
     <div id="legend" class="legend" hidden></div>
-    <label class="opt"><span data-t="awake"></span><input type="checkbox" role="switch" id="sAwake"></label>
-    <label class="opt" data-needs="sound"><span data-t="speed"></span><select id="sSpeed"><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></label>
-    <label class="opt" data-needs="sound"><span data-t="sleep"></span><select id="sSleep"><option value="0" data-t="off"></option><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="60">60</option></select></label>
-    <label class="opt"><span data-t="goal"></span><select id="sGoal"><option value="0" data-t="off"></option><option>2</option><option>4</option><option>5</option><option>10</option><option>20</option></select></label>
-    <p id="goalText" class="note" hidden></p>
     <div class="opt"><span data-t="zoom"></span><span class="pair"><button class="icon" id="zOut" data-label="zoomOut">−</button><button class="icon" id="zIn" data-label="zoomIn">+</button></span></div>
     <label class="opt"><span data-t="translation"></span><select id="sTr"></select></label>
+    <div class="opt"><span data-t="booksTitle"></span><button id="sBooks" class="pick" data-t="choose" aria-haspopup="dialog"></button></div>
+    <label class="opt"><span data-t="goal"></span><select id="sGoal"><option value="0" data-t="off"></option><option>2</option><option>4</option><option>5</option><option>10</option><option>20</option></select></label>
+    <p id="goalText" class="note" hidden></p>
+    <label class="opt"><span data-t="turn3d"></span><input type="checkbox" role="switch" id="sTurn"></label>
+    <label class="opt"><span data-t="startClosed"></span><input type="checkbox" role="switch" id="sClosed"></label>
+    <label class="opt"><span data-t="awake"></span><input type="checkbox" role="switch" id="sAwake"></label>
     <button id="closeBook" class="wide" data-t="closeMushaf"></button>
-    <h3 id="offTitle" data-t="offTitle"></h3>
-    <ul id="offList" class="offlist"></ul>
+    <div data-needs="sound">
+      <h3 data-t="offAudio"></h3>
+      <div class="opt"><span data-t="reciter"></span><button id="sReciter" class="pick" dir="auto" aria-haspopup="dialog"></button></div>
+      <label class="opt"><span data-t="speed"></span><select id="sSpeed"><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></label>
+      <label class="opt"><span data-t="sleep"></span><select id="sSleep"><option value="0" data-t="off"></option><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="60">60</option></select></label>
+    </div>
+    <h3 data-t="savedTitle"></h3>
     <button id="offline" data-needs="net" class="wide" data-t="offline"></button>
     <button id="openSaved" class="wide" data-t="savedMore" aria-haspopup="dialog"></button>
+    <details class="fold" id="offFold"><summary id="offTitle" data-t="offTitle"></summary><ul id="offList" class="offlist"></ul></details>
+    <h3 data-t="about"></h3>
     <button id="install" class="wide" data-t="install" hidden></button>
     <p id="iosHint" class="note" data-t="iosHint" hidden></p>
-    <h3 data-t="about"></h3>
+    <button class="wide news" data-t="news" aria-haspopup="dialog"></button>
+    <button class="wide notice" data-t="notice" aria-haspopup="dialog"></button>
     <p class="author" data-t="createdBy"></p>
     <p data-t="aboutText"></p>
-    <h3 data-t="sources"></h3>
-    <ul id="credits" class="credits"></ul>
+    <details class="fold"><summary data-t="sources"></summary><ul id="credits" class="credits"></ul></details>
     <p class="note" data-t="verify"></p>
-    <button class="wide notice" data-t="notice" aria-haspopup="dialog"></button>
-    <button class="wide news" data-t="news" aria-haspopup="dialog"></button>
     <p class="note" id="ver"></p>
   </div>
 </dialog>
@@ -141,6 +148,8 @@
       <p class="note" data-t="keepOpen"></p>
     </div>
     <div id="vList"></div>
+    <h3 data-t="booksTitle"></h3>
+    <button id="openBooks" class="wide" data-t="booksOpen" aria-haspopup="dialog"></button>
     <h3 data-t="translations"></h3>
     <div data-needs="net">
       <div class="row"><label><span data-t="translation"></span><select id="vT"></select></label></div>
@@ -148,6 +157,12 @@
     </div>
     <div id="vTList"></div>
   </div>
+</dialog>
+
+<dialog id="dBooks" class="panel side">
+  <header><h2 data-t="booksTitle"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <input id="bq" type="search" autocomplete="off" data-ph="booksHint" data-label="booksHint">
+  <div id="blist" class="list"></div>
 </dialog>
 
 <dialog id="dNotice" class="panel sheet tall">
@@ -181,6 +196,7 @@
 <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-2-1.500-5-2-8-1.500v13c3-.5 6 0 8 1.500 2-1.500 5-2 8-1.500v-13C17 4 14 4.500 12 6zm0 0v13"/></symbol>
 <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="1.500"/><path d="M5 16V4h11"/></symbol>
 <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m-5-4.500 5 5 5-5M5 20h14"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
 <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
 </defs></svg>

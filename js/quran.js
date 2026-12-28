@@ -259,7 +259,16 @@ export async function saved() {
 // Its lists, titles and versions are used as they come, because it may change them at any time.
 // Its terms: no change to the text, name the publisher and QuranEnc, show the version, stay up to date.
 const ENC = 'https://quranenc.com/api/v1/', TEXTS = 'quran3d-texts';
-export const MUYASSAR = 'arabic_moyassar', MUYASSAR_PAGE = 'https://quranenc.com/ar/browse/arabic_moyassar';
+export const MUYASSAR = 'arabic_moyassar', WORDS = 'arabic_seraj';
+/** The Arabic books of QuranEnc, which its list of translations leaves out. Named as it names them. */
+export const BOOKS = [
+  { key: WORDS, words: true, short: { ar: 'معاني الكلمات', en: 'Word meanings' }, title: { ar: 'معاني الكلمات، من كتاب السراج في بيان غريب القرآن', en: 'Word meanings, from the book As-Siraj fi Bayan Gharib al-Quran (Arabic)' } },
+  { key: MUYASSAR, short: { ar: 'الميسر', en: 'Al-Muyassar' }, title: { ar: 'التفسير الميسر', en: 'Tafsir al-Muyassar (Arabic)' } },
+  { key: 'arabic_mokhtasar', short: { ar: 'المختصر', en: 'Al-Mukhtasar' }, title: { ar: 'المختصر في تفسير القرآن الكريم', en: 'Al-Mukhtasar fi Tafsir al-Quran al-Karim (Arabic)' } },
+  { key: 'arabic_yaseer', short: { ar: 'بيان المعاني', en: 'Bayan al-Maani' }, title: { ar: 'بيان معاني القرآن الكريم', en: 'Bayan Maani al-Quran al-Karim (Arabic)' } },
+  { key: 'arabic_nafahat', short: { ar: 'النفحات المكية', en: 'An-Nafahat al-Makkiyyah' }, title: { ar: 'النفحات المكية - محمد بن صالح الشاوي', en: 'An-Nafahat al-Makkiyyah, Muhammad ibn Salih ash-Shawi (Arabic)' } },
+];
+export const bookPage = key => 'https://quranenc.com/ar/browse/' + key;
 const texts = () => globalThis.caches?.open(TEXTS).catch(() => null);
 const suraUrl = (key, version, s) => `${ENC}translation/sura/${key}/${s}?v=${version ?? ''}`;
 
