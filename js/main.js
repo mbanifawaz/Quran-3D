@@ -572,7 +572,10 @@ function legend() {
 
 // ---------- install, offline, updates ----------
 let installEvent;
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; $('install').hidden = false; });
+/** Android without a touch screen is a TV; some TV browsers do not say so. Our own TV app ends its name with " TV". */
+const androidTv = /Android/.test(navigator.userAgent) && (navigator.maxTouchPoints === 0 || /TV\b/.test(navigator.userAgent));
+if (/Android.* TV$/.test(navigator.userAgent)) $('tvApp').hidden = true;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; $('install').hidden = androidTv; });
 addEventListener('appinstalled', () => { $('install').hidden = true; });
 $('install').onclick = async () => { await installEvent?.prompt(); installEvent = null; $('install').hidden = true; };
 const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
@@ -876,8 +879,8 @@ async function openNews() {
   } catch (e) { console.warn(e); $('newsList').replaceChildren(el('p', 'empty', t('needNet'))); }
 }
 // ---------- TV remote: arrows and OK only ----------
-const tv = () => /\bTV\b|SmartTV|GoogleTV|BRAVIA|\bAFT|Tizen|Web0S/i.test(navigator.userAgent) || matchMedia('(any-pointer: none)').matches;
-const reachable = boxes => boxes.flatMap(b => [b, ...b.querySelectorAll('*')]).filter(x => x.matches('button,a[href],input,select,summary') && !x.disabled && !x.closest('[inert]') && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
+const tv = () => androidTv || /\bTV\b|SmartTV|GoogleTV|BRAVIA|\bAFT|Tizen|Web0S/i.test(navigator.userAgent) || matchMedia('(any-pointer: none)').matches;
+const reachable = boxes => boxes.flatMap(b => [b, ...b.querySelectorAll('*')]).filter(x => x.matches('button,a[href],input,select,summary') && !x.disabled && !x.closest('[inert]') && (x.tagName === 'SUMMARY' || !x.closest('details:not([open])')) && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
 /** Focus the nearest control in that direction. */
 function moveFocus(from, all, dx, dy) {
   const mid = r => [(r.left + r.right) / 2, (r.top + r.bottom) / 2], a = from.getBoundingClientRect(), [ax, ay] = mid(a);
