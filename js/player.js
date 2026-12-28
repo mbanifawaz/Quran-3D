@@ -39,8 +39,9 @@ export class Player extends EventTarget {
     this.repeat = null;               // reached = the furthest word recited in this ayah
     // {from: [s, a], to: [s, a], times, left}; times 0 = without end
     const a = this.audio = new Audio(); a.preload = 'auto'; a.preservesPitch = true;
-    a.addEventListener('playing', () => { this.emit('state'); this.loop(); });
-    a.addEventListener('pause', () => this.emit('state'));
+    a.addEventListener('playing', () => { if (this.now && this.track && !this.changing && !a.paused) this.want = true; this.emit('state'); this.loop(); });
+    // A call, or headphones that are pulled out: the device pauses the sound itself.
+    a.addEventListener('pause', () => { if (this.want && !this.changing && a.paused && !a.ended) this.want = false; this.emit('state'); });
     a.addEventListener('waiting', () => this.emit('state'));
     a.addEventListener('timeupdate', () => this.tick());
     a.addEventListener('ended', () => this.ended());
@@ -82,7 +83,7 @@ export class Player extends EventTarget {
   }
   /** Play from an ayah. A surah that starts is heard from the very beginning of its recording, as the reciter made it. */
   async play(s, a, { intro = true } = {}) {
-    this.unlock(); this.want = true;
+    this.changing = true; this.unlock(); this.want = true;   // changing: a pause now is the app's own
     const token = ++this.token;
     this.now = [s, a]; this.word = this.reached = 0; this.emit('ayah'); this.emit('state');
     try {
@@ -100,11 +101,13 @@ export class Player extends EventTarget {
       }
       const row = intro && a === 1 ? [0, 0] : t.ayahs.find(r => r[0] === a) ?? t.ayahs[0];
       el.currentTime = t.whole ? row[1] / 1000 : 0;
-      el.playbackRate = this.rate; el.preservesPitch = true;
+      el.playbackRate = this.rate; el.preservesPitch = true; this.changing = false;
       if (this.want) await el.play();
       this.session();
     } catch (e) {
-      if (token !== this.token || e?.name === 'AbortError') return;
+      if (token !== this.token) return;
+      this.changing = false;
+      if (e?.name === 'AbortError') return;
       if (e?.name === 'NotAllowedError') { this.want = false; this.emit('state'); return; }
       this.trackFailed();
     }
@@ -112,7 +115,7 @@ export class Player extends EventTarget {
   trackFailed() {
     const t = this.track;
     if (!this.now || this.failing) return;
-    if (!online() || (t && !t.whole)) { this.stop(); this.emit('failed'); return; }
+    if (!online() || (t && !t.whole)) { this.halt(); this.emit('failed'); return; }
     this.failing = true; this.avoid(this.reciter); this.track = null;
     const [s, a] = this.now;
     setTimeout(() => { this.failing = false; if (this.want) this.play(s, a); }, 50);
@@ -129,7 +132,9 @@ export class Player extends EventTarget {
     this.unlocked = true; this.want = true; this.emit('state');
     this.audio.play().catch(() => { this.want = false; this.emit('state'); });
   }
-  stop() { this.token++; this.want = false; this.audio.pause(); this.now = null; this.word = 0; this.track = null; this.repeat = null; this.emit('ayah'); this.emit('state'); }
+  /** The sound cannot go on now. The ayah and the repeat are kept, so play continues there later. */
+  halt() { this.token++; this.want = this.changing = false; this.audio.pause(); this.track = null; this.word = 0; this.emit('ayah'); this.emit('state'); }
+  stop() { this.token++; this.changing = false; this.want = false; this.audio.pause(); this.now = null; this.word = 0; this.track = null; this.repeat = null; this.emit('ayah'); this.emit('state'); }
   after([s, a], d) {
     if (d > 0) return a < this.ayahCount(s) ? [s, a + 1] : s < 114 ? [s + 1, 1] : null;
     return a > 1 ? [s, a - 1] : s > 1 ? [s - 1, this.ayahCount(s - 1)] : null;

@@ -51,7 +51,12 @@ export class Book extends EventTarget {
     this.settle();
 
     new ResizeObserver(() => this.resize()).observe(canvas);
-    canvas.addEventListener('webglcontextrestored', () => { this.relight(); this.shadows = true; this.redraw(); });
+    canvas.addEventListener('webglcontextrestored', () => {
+      // The pages were drawn on one shared canvas, so an old texture would come back with the wrong page: start from plain paper.
+      for (const e of [...this.pool]) this.drop(e);
+      this.small?.dispose(); this.small = null;
+      this.refresh(); this.relight(); this.shadows = true; this.redraw();
+    });
     canvas.addEventListener('webglcontextlost', e => e.preventDefault());
     this.input();
     document.addEventListener('visibilitychange', () => { this.skip = 3; });   // the time spent away is not lag
@@ -227,7 +232,6 @@ export class Book extends EventTarget {
     const r = rightOf(this.page), list = [];
     for (const s of this.sheets()) if (s.page && s.mesh.visible) list.push(s.page);
     for (const k of [r, r + 1, r + 2, r + 3, r - 1, r - 2]) list.push(k);
-    if (this.queued) list.push(this.queued);
     return [...new Set(list)].filter(n => n >= 1 && n <= PAGES).slice(0, this.poolSize);
   }
   missingPage() { return this.wanted().find(n => !this.failed.has(n) && !this.pool.some(e => e.page === n && !e.stale)); }
@@ -264,7 +268,7 @@ export class Book extends EventTarget {
           if (!e) { const w = this.wanted(); e = this.pool.find(e => !w.includes(e.page)); }
           if (!e) break;
           this.arts.delete(e.page);
-          if (this.lite) { if (e.page !== n) e.page = 0; await this.send(e.t, n); } else { e.t.needsUpdate = true; this.renderer.initTexture(e.t); }
+          if (this.lite) { if (e.page !== n) e.page = -1; await this.send(e.t, n); } else { e.t.needsUpdate = true; this.renderer.initTexture(e.t); }
           e.page = n; e.stale = epoch !== this.epoch; this.skip = 1;
           if (e.stale) continue;
           this.arts.set(n, art);
@@ -727,7 +731,7 @@ export class Book extends EventTarget {
         const edge = e.pointerType === 'touch' && (e.clientX < 18 || e.clientX > innerWidth - 18);
         start = { x: e.clientX, y: e.clientY, t: e.timeStamp, mode: e.button === 2 || e.shiftKey ? 'orbit' : null, edge, trail: [] };
       } else {
-        if (this.turn && start?.mode === 'turn') { this.release(false); }
+        if (this.turn && this.turn === start?.turn) this.release(false);
         start = null; pinch = this.spread(pts); pinch.d0 = pinch.d;
       }
     });
@@ -754,11 +758,11 @@ export class Book extends EventTarget {
         else if (this.zoomed) start.mode = 'pan';
         else if (Math.abs(dx) > Math.abs(dy) && !start.edge) {
           const n = this.target(dx > 0 ? 1 : -1);
-          if (n !== this.page && this.turn3d) { this.begin(n); start.mode = 'turn'; start.x = e.clientX; } else start.mode = 'swipe';
+          if (n !== this.page && this.turn3d) { this.begin(n); start.mode = 'turn'; start.turn = this.turn; start.x = e.clientX; } else start.mode = 'swipe';
         } else start.mode = this.tall ? 'pan' : 'none';
       }
       if (start.mode === 'pan') this.pan(this.zoomed ? e.clientX - old[0] : 0, e.clientY - old[1]);
-      if (start.mode === 'turn' && this.turn) {
+      if (start.mode === 'turn' && this.turn === start.turn) {
         const T = this.turn, span = this.unit * (T.flip && !this.isSingle ? 1.7 : 1);
         T.p = clamp((e.clientX - start.x) * T.dir / span, 0, 1); this.applyTurn();
         start.trail.push([e.timeStamp, e.clientX]); if (start.trail.length > 6) start.trail.shift();
@@ -772,14 +776,15 @@ export class Book extends EventTarget {
       const s = start; start = null;
       const dx = e.clientX - s.x;
       if (s.mode === 'pan') moved();
-      if (s.mode === 'turn' && this.turn) {
+      if (s.mode === 'turn' && this.turn && this.turn === s.turn) {
         const a = s.trail[0], b = s.trail.at(-1), v = a && b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) * this.turn.dir : 0;
         const go = e.type !== 'pointercancel' && (v > 0.35 || (this.turn.p > 0.2 && v > -0.2));
         this.release(go); if (go) moved();
       } else if (s.mode === 'swipe' && Math.abs(dx) > 40 && e.type !== 'pointercancel') { this.step(dx > 0 ? 1 : -1); moved(); }
       else if (!s.mode && e.type === 'pointerup' && e.timeStamp - s.t < 600) this.tap(e.clientX, e.clientY);
     };
-    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    const lift = e => { const was = this.touched; up(e); if (was && !this.touched) this.dispatchEvent(new CustomEvent('released')); };
+    el.addEventListener('pointerup', lift); el.addEventListener('pointercancel', lift);
     el.addEventListener('wheel', e => {
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) this.setZoom(this.goal.zoom * Math.exp(-e.deltaY * 0.004), e.clientX, e.clientY);

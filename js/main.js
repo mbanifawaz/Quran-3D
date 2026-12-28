@@ -9,9 +9,10 @@ import { T, CREDITS, NOTICE } from './i18n.js';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-let lang = store.get('lang'), theme = store.get('theme'), book, player, selected = null, following = true, held = false, hifz = false, shown = new Set(), scheme = null, reciterList = null;
+let lang = store.get('lang'), theme = store.get('theme'), book, player, selected = null, following = true, held = false, hifz = false, shown = new Set(), picked = false, scheme = null, reciterList = null;
 const t = k => T[lang][k] ?? k;
 const num = n => lang === 'ar' ? String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]) : String(n);
+const digits = s => lang === 'ar' ? num(s).replace('.', '٫') : String(s);
 const arNum = n => String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
 const surah = n => quran.atlas.surah(n);
 const surahName = n => lang === 'ar' ? surah(n).arabic : surah(n).latin;
@@ -39,6 +40,10 @@ function applyLang() {
   for (const e of document.querySelectorAll('[data-label]')) { e.setAttribute('aria-label', t(e.dataset.label)); e.title = t(e.dataset.label); }
   for (const e of document.querySelectorAll('[data-ph]')) e.placeholder = t(e.dataset.ph);
   for (const b of $('langs').children) { b.classList.toggle('on', b.dataset.lang === lang); b.setAttribute('aria-pressed', b.dataset.lang === lang); }
+  // The recitation buttons follow the reading direction: the next ayah is on the left in Arabic and on the right in English.
+  const [left, right] = lang === 'ar' ? ['nextAyah', 'prevAyah'] : ['prevAyah', 'nextAyah'];
+  $('playPause').before($(left)); $('playPause').after($(right));
+  for (const id of ['rN', 'sSpeed', 'sSleep', 'sGoal']) for (const o of $(id).options) if (o.value !== '0') o.textContent = digits(o.value) + (id === 'sSpeed' ? '×' : '');
   creditsReel();
   $('credits').replaceChildren(...CREDITS.map(([url, name, what, licence]) => {
     const li = el('li'), a = el('a', '', name[lang]); a.href = url; a.target = '_blank'; a.rel = 'noopener';
@@ -77,11 +82,16 @@ function onPage() {
   const n = book.page, [s, a] = here();
   store.set('page', n);
   $('surahName').replaceChildren(el('i', '', lang === 'ar' ? 'سورة ' : 'Surah '), surahName(s));
-  $('where').textContent = `${t('page')} ${num(n)} · ${t('juz')} ${num(quran.atlas.juzOf(s, a))}`;
+  const juz = num(quran.atlas.juzOf(s, a));
+  $('where').replaceChildren(el('span', 'long', `${t('page')} ${num(n)} · ${t('juz')} ${juz}`), el('span', 'short', `${t('pageShort')} ${num(n)} · ${t('juzShort')} ${juz}`));
   $('bookmark').setAttribute('aria-pressed', !!marked());
   clearTimeout(dwell); dwell = setTimeout(countRead, 12000);
+  if (selected && !book.visiblePages().includes(quran.atlas.pageOf(...selected))) select(null);   // its page was turned away
+  if (picked && !asked && player.now && book.visiblePages().includes(quran.atlas.pageOf(...player.now))) { picked = false; nowAyah(); }
+  if (!book.missing) hush(); else if (net.online()) book.retry(); else pageFailed();   // it can have failed before it came into view
   readerText(); updateFollow(); keepAwake(); placeBar();
 }
+function pageFailed() { toast(t(net.online() ? 'pageError' : 'needNet'), t('retry'), () => book.retry(), true); }
 /** The framed credits beside the closed mushaf. The text is there twice, so the loop has no seam. */
 function creditsReel() {
   const parts = [0, 1].map(() => {
@@ -102,7 +112,7 @@ function coverText() {
     const k = el('button'), i = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
     u.setAttribute('href', '#i-mark'); i.append(u);
     k.append(i, el('span', '', b.s ? refText(b.s, b.a) : `${surahName(firstAyah(b.page)[0])} · ${t('page')} ${num(b.page)}`));
-    k.onclick = () => { if (b.s) book.addEventListener('opened', () => select([b.s, b.a]), { once: true }); if (b.page === book.page) book.open(); else book.go(b.page); };
+    k.onclick = () => { pick(b.page, b.s ? [b.s, b.a] : null); if (b.s) book.addEventListener('opened', () => select([b.s, b.a]), { once: true }); if (b.page === book.page) book.open(); else book.go(b.page); };
     return k;
   }));
 }
@@ -130,8 +140,14 @@ function goalText() {
   const g = +store.get('goal'), d = store.get('today'), n = d.day === new Date().toLocaleDateString('en-CA') ? d.pages.length : 0;
   $('goalText').hidden = !g; $('goalText').textContent = t('goalText').replace('{n}', num(n)).replace('{g}', num(g));
 }
-function userGo(n) { asked = null; following = !player.playing; book.go(n); }
-function userStep(d) { following = !player.playing; book.step(d); }
+/** The reader chose a place while the recitation rests: play starts there. Turning pages by hand does not count. */
+function pick(page, ayah = null) {
+  picked = !!player.now && !player.playing && (ayah ? String(ayah) !== String(player.now) : quran.atlas.pageOf(...player.now) !== page);
+  nowAyah();
+}
+const startAt = () => selected ?? (picked ? null : player.now) ?? here();
+function userGo(n, ayah = null) { asked = null; held = false; following = !player.playing; pick(n, ayah); book.go(n); }
+function userStep(d) { held = false; following = !player.playing; book.step(d); }
 function updateFollow() {
   const now = player?.now;
   $('follow').hidden = !(now && player.playing && !following && !selected && (book.zoomed || book.tall || !book.visiblePages().includes(quran.atlas.pageOf(...now))));
@@ -155,15 +171,15 @@ function select(a) {
   if (inBar) focusBar();
 }
 /** Keyboard focus for the open mushaf: play, or the index while there is no sound. */
-function focusBar() { if (!document.querySelector('dialog[open]')) $(noSound() ? 'openIndex' : 'playPause').focus(); }
+function focusBar() { if (tv()) { document.activeElement?.blur(); return; } if (!document.querySelector('dialog[open]')) $(noSound() ? 'openIndex' : 'playPause').focus(); }
 /** The ayah bar moves to the top when it would cover the chosen ayah. */
 function placeBar() {
   if (selected) $('ayahBar').classList.toggle('high', book.ayahBottom(selected) > 1 - ($('ayahBar').offsetHeight + $('player').offsetHeight + 12) / innerHeight);
 }
 /** Up and down: the neighbouring ayah, recited when a recitation is playing, selected when not. */
 function stepAyah(d) {
-  if (player.playing) { following = true; player.skip(d); return; }
-  const a = selected ? player.after(selected, d) : here();
+  if (player.playing && d && !selected) { following = true; player.skip(d); return; }
+  const a = selected ? (d ? player.after(selected, d) : selected) : player.now && !picked && book.visiblePages().includes(quran.atlas.pageOf(...player.now)) ? player.now : here();
   if (!a) return;
   const p = quran.atlas.pageOf(...a);
   if (!book.visiblePages().includes(p) || (book.single && p !== book.page)) userGo(p);
@@ -173,7 +189,13 @@ function onTap({ word }) {
   if (hifz && word) { const k = `${word.s}:${word.a}`; shown.has(k) ? shown.delete(k) : shown.add(k); marks(); return; }
   if (word) { selected && selected[0] === word.s && selected[1] === word.a ? select(null) : select([word.s, word.a]); return; }
   if (selected) { select(null); return; }
-  document.body.classList.toggle('bare');
+  bare(!document.body.classList.contains('bare'));
+}
+let told = false;
+/** Hide the bars, or show them again. The first time says how they come back. */
+function bare(on) {
+  document.body.classList.toggle('bare', on);
+  if (on && !told) { told = true; toast(t('bareHint')); }
 }
 function toggleHifz() {
   hifz = !hifz; shown.clear(); select(null); $('hide').setAttribute('aria-pressed', hifz);
@@ -209,7 +231,7 @@ function item({ n, title, sub, glyph, quranText, go, on, del }) {
   return wrap;
 }
 const jump = (page, ayah, choose = true) => () => {
-  $('dIndex').close(); userGo(page); asked = ayah ?? null; select(choose && ayah ? ayah : null);
+  $('dIndex').close(); userGo(page, ayah); asked = ayah ?? null; select(choose && ayah ? ayah : null);
   if (page === book.page && !book.closed) onPage();
 };
 /** 7 آيات but 20 آية, by the last two digits. */
@@ -231,7 +253,7 @@ function renderIndex() {
   if (tab === 'marks') {
     const m = store.get('bookmarks');
     list.replaceChildren(...(m.length ? m.map(b => item({
-      title: b.s ? refText(b.s, b.a) : `${t('page')} ${num(b.page)}`, sub: `${b.s ? `${t('page')} ${num(b.page)}` : surahName(firstAyah(b.page)[0])} · ${new Date(b.at).toLocaleDateString(lang === 'ar' ? 'ar-JO' : 'en-GB')}`,
+      title: b.s ? refText(b.s, b.a) : `${t('page')} ${num(b.page)}`, sub: `${b.s ? `${t('page')} ${num(b.page)}` : surahName(firstAyah(b.page)[0])} · ${new Date(b.at).toLocaleDateString(lang === 'ar' ? 'ar-JO-u-nu-arab' : 'en-GB')}`,
       go: jump(b.page, b.s ? [b.s, b.a] : null), del: () => { store.set('bookmarks', store.get('bookmarks').filter(x => x.at !== b.at)); renderIndex(); onPage(); ($('list').querySelector('.del') ?? document.querySelector('[data-tab=marks]')).focus(); },
     })) : [el('p', 'empty', t('noMarks'))]));
   }
@@ -268,6 +290,7 @@ async function openTafsir() {
   quran.versionOf(quran.MUYASSAR).then(v => quran.suraText(quran.MUYASSAR, v, s)).then(x => { if (mine()) { $('tAr').textContent = x.rows[a - 1][0]; if (x.version) edition.textContent = ` · ${t('version')} ${x.version}`; } }).catch(() => { if (mine()) $('tAr').textContent = t('needNet'); });
   const x = await translation();
   if (!mine()) return;
+  if (!x && store.get('translation') && !net.online()) { $('tName').textContent = t('translation'); $('tEn').dir = 'auto'; $('tEn').textContent = t('needNet'); }
   const page = el('a', '', t('muyassar')); page.href = quran.MUYASSAR_PAGE; page.target = '_blank'; page.rel = 'noopener';
   $('tSource').append(`${t('trSource')} · `, page, edition);
   if (!x) return;
@@ -287,7 +310,7 @@ async function translation() {
 }
 async function translationSettings() {
   const list = await quran.translations(lang).catch(() => null), now = await translation();
-  $('sTr').disabled = !list;
+  $('sTr').disabled = !list; if (!list) $('sTr').replaceChildren(new Option(t('needNet')));
   if (list) {
     // Titles are QuranEnc's own. The group heading is the browser's name for the language code, or the code itself.
     const name = c => { try { return new Intl.DisplayNames([lang], { type: 'language' }).of(c); } catch { return c ?? ''; } };
@@ -332,10 +355,11 @@ function playFrom(a) { following = true; select(null); player.play(...a); }
 function playPause() {
   if (noSound()) { toast(t('needNet')); return; }
   if (player.playing) player.pause();
-  else if (player.now && !selected) player.resume();
-  else playFrom(selected ?? here());
+  else if (player.now && !selected && !picked) { player.resume(); onAyah(); }   // onAyah: back to its page
+  else playFrom(startAt());
 }
 function onAyah() {
+  if (book.touched && player.playing) { nowAyah(); marks(); return; }   // never turn the page under a finger: 'released' comes back here
   if (player.now && following) {
     const p = quran.atlas.pageOf(...player.now);
     if (!book.visiblePages().includes(p)) book.go(p); else if (book.single && p !== book.page) book.go(p);
@@ -343,9 +367,10 @@ function onAyah() {
   if (player.now && following) book.reveal(player.now);
   nowAyah(); marks(); updateFollow();
 }
-function nowAyah() { $('nowAyah').textContent = player.now ? refText(...player.now) : ''; }
+function nowAyah() { $('nowAyah').textContent = player.now && !picked ? refText(...player.now) : ''; }
 function onWord() { if (player.word && following) book.reveal(player.now, player.word); marks(); }
 function onState() {
+  if (player.playing && picked) { picked = false; nowAyah(); }
   showReciter();
   $('ppIcon').setAttribute('href', player.playing ? '#i-pause' : '#i-play');
   $('playPause').classList.toggle('busy', player.loading);
@@ -357,7 +382,7 @@ function fillRepeat(s, a, b) { $('rS').value = s; $('rA').value = a; $('rB').val
 function openRepeat() {
   if (noSound()) { toast(t('needNet')); return; }
   $('rS').replaceChildren(...quran.atlas.surahs().map(s => { const o = el('option', '', `${num(s.number)}. ${lang === 'ar' ? s.arabic : s.latin}`); o.value = s.number; return o; }));
-  const [s, a] = selected ?? player.now ?? here(); fillRepeat(s, a, a); open($('dRepeat'));
+  const [s, a] = startAt(); fillRepeat(s, a, a); open($('dRepeat'));
 }
 // ---------- cinematic recitation ----------
 // Uses the chosen reciter, speed and look. Starts at the chosen ayah, the one being recited, or the top of the page.
@@ -365,7 +390,7 @@ let wentFull = false;
 function startCinema() {
   if (noSound()) { toast(t('needNet')); return; }
   if (book.cinema) return;
-  const from = selected ?? player.now ?? here();
+  const from = startAt();
   following = true; select(null);
   if (!(player.playing && player.now)) { if (player.now && String(player.now) === String(from) && !book.closed) player.resume(); else player.play(...from); }
   book.setCinema(true); document.body.classList.add('cinema'); $('cineStop').hidden = false; $('cineStop').focus();
@@ -433,7 +458,8 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent 
 addEventListener('appinstalled', () => { $('install').hidden = true; });
 $('install').onclick = async () => { await installEvent?.prompt(); installEvent = null; $('install').hidden = true; };
 const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
-if (!standalone && /iPhone|iPad/.test(navigator.userAgent)) $('iosHint').hidden = false;
+if (!standalone && (/iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)))   // an iPad calls itself a Mac
+  $('iosHint').hidden = false;
 
 let downloading = false;
 async function offlineList() {
@@ -475,7 +501,7 @@ async function switchNet() {
   if (!net.switchedOff() && !navigator.onLine) { toast(t('netDevice')); return; }
   const off = !net.switchedOff();
   await net.setOff(off);
-  if (off) { player.stop(); toast(t('netOff'), t('netShow'), () => $('openSettings').click()); }
+  if (off) { stopCinema(); player.halt(); toast(t('netOff'), t('netShow'), async () => { await openSettings(); $('offTitle').scrollIntoView({ block: 'start' }); }); }
   else { player.setReciter(player.reciter); toast(t('netOn')); if (!reciterList) loadReciters(); }
   netState(); offlineList(); book.redraw();
 }
@@ -505,7 +531,9 @@ function renew() {
   if (!(stale || fresh) || !quiet()) return;
   if (!stale) { fresh.postMessage('activate'); return; }        // answered by controllerchange
   stale = false;
-  try { if (book && !book.closed) sessionStorage.setItem('quran3d.open', '1'); } catch { /* private mode */ }
+  try {
+    if (book) sessionStorage.setItem('quran3d.open', JSON.stringify({ open: !book.closed, now: player.now, repeat: player.repeat, picked, asked, selected, hifz, shown: [...shown] }));
+  } catch { /* private mode */ }
   location.reload();
 }
 function worker() {
@@ -514,14 +542,64 @@ function worker() {
   navigator.serviceWorker.addEventListener('controllerchange', () => { fresh = null; if (had) { stale = true; renew(); } had = true; });
   navigator.serviceWorker.register('./sw.js').then(reg => {
     const found = () => { if (reg.waiting && reg.active) { fresh = reg.waiting; renew(); } };
-    found();
-    reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', found));
+    const watch = () => reg.installing?.addEventListener('statechange', found);
+    found(); watch();                                           // it can already be on its way
+    reg.addEventListener('updatefound', watch);
     // An app that stays open looks again when it comes back into view.
     asleep = Date.now();
     document.addEventListener('visibilitychange', () => { if (!document.hidden && net.online() && Date.now() - asleep > 1200000) { asleep = Date.now(); reg.update().catch(() => {}); } });
   }).catch(e => console.warn('service worker', e));
   document.addEventListener('visibilitychange', renew);
   document.addEventListener('close', () => setTimeout(renew), true);   // a panel was closed
+}
+
+function openSettings() {
+  goalText(); translationSettings(); $('ver').textContent = `${t('dataVer')}: ${quran.dataVersion()}`; open($('dSettings'));
+  return offlineList();
+}
+// ---------- TV remote: arrows and OK only ----------
+const tv = () => /\bTV\b|SmartTV|GoogleTV|BRAVIA|\bAFT|Tizen|Web0S/i.test(navigator.userAgent) || matchMedia('(any-pointer: none)').matches;
+const reachable = boxes => boxes.flatMap(b => [b, ...b.querySelectorAll('*')]).filter(x => x.matches('button,a[href],input,select') && !x.disabled && !x.closest('[inert]') && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
+/** Focus the nearest control in that direction. */
+function moveFocus(from, all, dx, dy) {
+  const mid = r => [(r.left + r.right) / 2, (r.top + r.bottom) / 2], a = from.getBoundingClientRect(), [ax, ay] = mid(a);
+  let best = null, least = Infinity;
+  for (const x of all) {
+    if (x === from) continue;
+    const r = x.getBoundingClientRect(), [bx, by] = mid(r), ahead = dx ? (bx - ax) * dx : (by - ay) * dy;
+    if (ahead < 4) continue;
+    const aside = dx ? Math.max(0, r.top - a.bottom, a.top - r.bottom) * 6 + Math.abs(by - ay) * 0.3 : Math.max(0, r.left - a.right, a.left - r.right) * 2 + Math.abs(bx - ax) * 0.1;
+    if (ahead + aside < least) { least = ahead + aside; best = x; }
+  }
+  best?.focus();
+}
+/**
+ * With only a remote every control can be reached. On the mushaf, left and right turn the page, up and down go to the bars, and OK
+ * opens the ayah menu, where up and down choose the ayah. True when the key was used.
+ */
+function remote(e) {
+  const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0], now = document.activeElement, panel = document.querySelector('dialog[open]');
+  const ok = e.key === 'Enter', arrow = dx || dy;
+  if (panel) {
+    if (ok && now.tagName === 'SELECT') { try { now.showPicker(); return true; } catch { return false; } }
+    if (!arrow || (dx && now.tagName === 'INPUT' && now.type !== 'checkbox')) return false;
+    moveFocus(now, reachable([panel]), dx, dy); return true;
+  }
+  if (book.cinema) return false;
+  if (book.closed) { if (!arrow) return false; if ($('cover').contains(now) || $('reel').contains(now)) moveFocus(now, reachable([$('cover'), $('reel')]), dx, dy); else $('openBook').focus(); return true; }
+  if (document.body.classList.contains('bare') && dy) { bare(false); return true; }
+  if ($('ayahBar').contains(now)) { if (dx) moveFocus(now, reachable([$('ayahBar')]), dx, 0); return !!dx; }   // up and down: stepAyah
+  const top = $('top').contains(now), low = $('player').contains(now) || now === $('view3d'), chip = now === $('follow');
+  if (top || low || chip) {
+    if (dx) moveFocus(now, reachable(top ? [$('top')] : low ? [$('player'), $('view3d')] : []), dx, 0);
+    else if (dy) { if (top ? dy < 0 : low && dy > 0) return true; if (chip && dy > 0) $(noSound() ? 'openIndex' : 'playPause').focus(); else now.blur(); }
+    return !!arrow;
+  }
+  if (dy < 0) $('openIndex').focus();
+  else if (dy > 0) (!$('follow').hidden ? $('follow') : reachable([$('player'), $('view3d')]).find(x => x.id === 'playPause') ?? $('view3d')).focus();
+  else if (ok && (now === document.body || !now)) stepAyah(0);
+  else return false;
+  return true;
 }
 
 // ---------- start ----------
@@ -539,7 +617,7 @@ function wire() {
   $('bookmark').onclick = () => toggleMark({ page: marked() ?? book.page });
   $('night').onclick = () => setTheme(theme === 'night' ? store.get('dayTheme') ?? 'light' : 'night');
   $('hide').onclick = toggleHifz; $('follow').onclick = () => { following = true; onAyah(); };
-  $('openSettings').onclick = () => { goalText(); offlineList(); translationSettings(); $('ver').textContent = `${t('dataVer')}: ${quran.dataVersion()}`; open($('dSettings')); };
+  $('openSettings').onclick = openSettings;
   $('abPlay').onclick = () => playFrom(selected); $('abLoop').onclick = () => startRepeat(selected, selected, 0);
   $('abTafsir').onclick = openTafsir; $('sTr').onchange = e => setTranslation(e.target.value);
   for (const b of document.querySelectorAll('.notice')) b.onclick = () => open($('dNotice'));
@@ -555,13 +633,14 @@ function wire() {
   $('openRepeat').onclick = openRepeat; $('cinema').onclick = $('coverCinema').onclick = startCinema; $('cineStop').onclick = stopCinema;
   $('rS').onchange = () => fillRepeat($('rS').value, 1, surah(+$('rS').value).ayahCount);
   for (const b of document.querySelectorAll('[data-range]')) b.onclick = () => {
-    const [s, a] = selected ?? player.now ?? here();
+    const [s, a] = startAt();
     if (b.dataset.range === 'ayah') fillRepeat(s, a, a);
     if (b.dataset.range === 'surah') fillRepeat(s, 1, surah(s).ayahCount);
     if (b.dataset.range === 'page') { const r = quran.atlas.pageRange(quran.atlas.pageOf(s, a)); fillRepeat(s, r.first[0] === s ? r.first[1] : 1, r.last[0] === s ? r.last[1] : surah(s).ayahCount); }
   };
   $('rStart').onclick = () => {
-    const s = +$('rS').value, max = surah(s).ayahCount, a = Math.min(max, Math.max(1, +$('rA').value || 1)), b = Math.min(max, Math.max(a, +$('rB').value || a));
+    const s = +$('rS').value, max = surah(s).ayahCount, a = +$('rA').value, b = +$('rB').value, good = n => Number.isInteger(n) && n >= 1 && n <= max;
+    if (!good(a) || !good(b) || b < a) { toast(t(good(a) && good(b) ? 'rangeOrder' : 'rangeMax').replace('{n}', num(max))); $(good(a) ? 'rB' : 'rA').focus(); return; }
     $('dRepeat').close(); startRepeat([s, a], [s, b], +$('rN').value);
   };
   $('rStop').onclick = () => { player.setRepeat(null); $('dRepeat').close(); };
@@ -583,7 +662,10 @@ function wire() {
   $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
   document.addEventListener('visibilitychange', keepAwake);
   addEventListener('hashchange', () => { const n = linkedPage(); if (n) userGo(n); });
+  addEventListener('mousemove', e => { if (document.body.classList.contains('bare') && !book.touched && (e.clientY < 60 || e.clientY > innerHeight - 60)) bare(false); });
   addEventListener('keydown', e => {
+    if (e.key === 'Tab') { bare(false); return; }
+    if (!e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey && tv() && remote(e)) { e.preventDefault(); return; }
     if (document.querySelector('dialog[open]') || /INPUT|SELECT/.test(e.target.tagName)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openIndex(true); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -599,8 +681,8 @@ function wire() {
     }
     const k = {
       ArrowLeft: () => userStep(1), PageDown: () => userStep(1), ArrowRight: () => userStep(-1), PageUp: () => userStep(-1), Home: () => userGo(1), End: () => userGo(604),
-      ArrowDown: () => stepAyah(1), ArrowUp: () => stepAyah(-1), Escape: () => { select(null); document.body.classList.remove('bare'); }, '/': () => openIndex(true), '+': () => book.setZoom(book.goal.zoom * 1.3), '=': () => book.setZoom(book.goal.zoom * 1.3), '-': () => book.setZoom(book.goal.zoom / 1.3), 0: () => book.setZoom(1),
-    }[e.key] ?? { KeyN: () => $('night').click(), KeyB: () => $('bookmark').click(), KeyL: openRepeat, KeyM: startCinema, KeyH: () => document.body.classList.toggle('bare'), KeyF: () => $('full').click(), KeyV: () => $('view3d').click(), KeyC: () => book.closed ? book.open() : book.close() }[e.code];
+      ArrowDown: () => stepAyah(1), ArrowUp: () => stepAyah(-1), Escape: () => { select(null); bare(false); }, '/': () => openIndex(true), '+': () => book.setZoom(book.goal.zoom * 1.3), '=': () => book.setZoom(book.goal.zoom * 1.3), '-': () => book.setZoom(book.goal.zoom / 1.3), 0: () => book.setZoom(1),
+    }[e.key] ?? { KeyN: () => $('night').click(), KeyB: () => $('bookmark').click(), KeyL: openRepeat, KeyM: startCinema, KeyH: () => bare(!document.body.classList.contains('bare')), KeyF: () => $('full').click(), KeyV: () => $('view3d').click(), KeyC: () => book.closed ? book.open() : book.close() }[e.code];
     if (e.key === ' ' && !onButton) { e.preventDefault(); playPause(); } else if (k) { e.preventDefault(); k(); }
   });
 }
@@ -616,11 +698,12 @@ function loaded(part) {
   $('load').style.setProperty('--done', part); $('load').setAttribute('aria-valuenow', Math.round(part * 100));
   return new Promise(r => { requestAnimationFrame(() => setTimeout(r)); setTimeout(r, 100); });
 }
-/** After the app renewed itself in the background, the mushaf is found open as it was left. */
+/** After the app renewed itself in the background, everything is found as it was left. */
 function reopened() {
-  try { const was = sessionStorage.getItem('quran3d.open'); sessionStorage.removeItem('quran3d.open'); return !!was; } catch { return false; }
+  try { const was = JSON.parse(sessionStorage.getItem('quran3d.open')); sessionStorage.removeItem('quran3d.open'); return was === 1 ? { open: true } : was; } catch { return null; }
 }
 async function start() {
+  $('slow').remove();
   applyLang(); applyTheme(); worker();
   // Fonts are waited for a moment only; a missing one must not stop the mushaf.
   const fonts = Promise.allSettled([document.fonts.load('600 20px "IBM Plex Sans Arabic"', 'سورة ٠١٢'), document.fonts.load('600 20px "IBM Plex Sans Arabic"', 'A1'), document.fonts.load('100px "Amiri Quran"', 'القرآن الكريم')]);
@@ -629,8 +712,8 @@ async function start() {
   player = new Player({ ayahCount: n => surah(n).ayahCount });
   player.reciter = store.get('reciter'); player.setRate(store.get('speed'));
   player.label = ([s, a]) => ({ title: refText(s, a), artist: $('reciterName').textContent });
-  const page = linkedPage() || store.get('page');
-  book = new Book($('book'), { page, draw, theme: THEMES[theme], turn3d: store.get('turn3d') && !reduced.matches, view3d: store.get('view3d'), closed: store.get('startClosed') && !reopened() });
+  const was = reopened(), page = linkedPage() || store.get('page');
+  book = new Book($('book'), { page, draw, theme: THEMES[theme], turn3d: store.get('turn3d') && !reduced.matches, view3d: store.get('view3d'), closed: store.get('startClosed') && !was?.open });
   book.addEventListener('closed', () => setTimeout(renew, 1500)); player.addEventListener('state', () => { if (!player.playing) setTimeout(renew, 1500); });
   const covered = on => { document.body.classList.toggle('closed', on); if (on) { clearTimeout(dwell); select(null); coverText(); } };
   book.addEventListener('opening', () => covered(false)); book.addEventListener('closed', () => covered(true)); book.addEventListener('closing', () => { select(null); if (player.playing) player.pause(); });
@@ -643,10 +726,11 @@ async function start() {
   insets(); addEventListener('resize', insets); document.fonts.ready.then(insets);
   book.addEventListener('page', onPage); book.addEventListener('drawn', () => { if (selected) { book.reveal(selected); placeBar(); } if (!book.missing) hush(); }); book.addEventListener('tap', e => onTap(e.detail));
   let again;
-  book.addEventListener('pageerror', e => { 
-    if (book.visiblePages().includes(e.detail)) toast(t(net.online() ? 'pageError' : 'needNet'), t('retry'), () => book.retry(), true);
+  book.addEventListener('pageerror', e => {
+    if (book.visiblePages().includes(e.detail)) pageFailed();
     clearTimeout(again); again = setTimeout(() => { if (net.online() && book.failed.size) book.retry(); }, 20000);
   });
+  book.addEventListener('released', () => { if (player.playing && following) onAyah(); });
   // Zooming keeps following the recitation. Moving the page by hand, or turning it, stops that.
   book.addEventListener('moved', () => { if (player.playing) { following = held = false; updateFollow(); } });
   player.addEventListener('ayah', onAyah); player.addEventListener('word', onWord); player.addEventListener('state', onState); player.addEventListener('state', soundState);
@@ -654,7 +738,13 @@ async function start() {
   player.audio.addEventListener('timeupdate', driftCinema); book.addEventListener('closing', stopCinema);
   document.addEventListener('fullscreenchange', () => { if (wentFull && !document.fullscreenElement) stopCinema(); });   // Esc or Back left the full screen
   player.addEventListener('fallback', e => { if (!player.told) { player.told = true; toast(t(e.detail.sameReciter ? 'fallbackSame' : 'fallbackOther')); } });
-  wire(); onPage(); loadReciters(); covered(book.closed);
+  wire();
+  if (was) {
+    player.now = was.now ?? null; player.repeat = was.repeat ?? null; picked = !!was.picked; asked = was.asked ?? null;
+    if (was.hifz) { hifz = true; shown = new Set(was.shown); $('hide').setAttribute('aria-pressed', true); }
+  }
+  onPage(); loadReciters(); covered(book.closed);
+  if (was) { if (was.selected && !book.closed) select(was.selected); nowAyah(); marks(); onState(); }
   if (store.get('tajweed') && !net.online()) setTajweed(true, true);   // online, netState() has asked already
   const gone = () => $('splash').classList.add('gone');
   const drawn = book.closed ? null : new Promise(r => { book.addEventListener('drawn', r, { once: true }); setTimeout(r, 6000); });

@@ -23,10 +23,16 @@ async function bytesOf(url, hash, options) {
   if (hash && globalThis.crypto?.subtle && await sha256(b) !== hash) throw new Error('digest mismatch: ' + url);
   return b;
 }
+/** On the very first visit the offline worker is not in charge yet, so what is read then is saved here. */
+const alone = () => 'serviceWorker' in navigator && !navigator.serviceWorker.controller;
+async function keep(url, bytes) {
+  try { await (await caches.open(PAGE_CACHE)).put(url, new Response(bytes)); } catch { /* no room, or blocked */ }
+}
 /** A bundled file. A damaged copy in the offline cache is thrown away and fetched once more. */
 async function local(name, signal) {
   const url = `${LOCAL}${name}?v=${release.version}`, hash = release.files[name];
-  try { return await bytesOf(url, hash, { signal }); } catch (e) {
+  const first = alone();   // asked before: the worker can take charge while the file is on its way
+  try { const b = await bytesOf(url, hash, { signal }); if (first) keep(url, b.slice()); return b; } catch (e) {
     const cache = signal?.aborted ? null : await globalThis.caches?.open(PAGE_CACHE).catch(() => null);
     if (!await cache?.delete(url)) throw e;
     return bytesOf(url, hash, { signal, cache: 'reload' });
@@ -144,14 +150,18 @@ const nameKeys = s => {
   const q = s.toLowerCase().trim().replace(/^(surat|surah|sura|soorah)\s+/, '');
   return [latin(q), latin(q.replace(/^a[a-z]{1,2}[-\s'’]+/, '')), latin(q.replace(/^al/, ''))].filter(k => k.length > 1);
 };
+// Arabic typed without hamza, with ه for ة, with or without ال: البقره, الاسراء, بقرة.
+const arabicKey = s => s.replace(/[\u0610-\u061a\u0640\u064b-\u065f\u0670\s]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
+const noAl = s => s.replace(/^ال(?=..)/, '');
 function findSurahs(query) {
-  const q = query.replace(/^سور[ةه]\s+/, ''), found = atlas.searchSurahs(q), keys = nameKeys(q);
-  const near = keys.length ? atlas.surahs().filter(s => { const [name] = nameKeys(s.latin); return keys.some(k => name.startsWith(k)); }) : [];
-  const exact = near.filter(s => keys.includes(nameKeys(s.latin)[0]));
+  const q = query.replace(/^سور[ةه]\s+/, ''), found = atlas.searchSurahs(q), keys = nameKeys(q), ar = noAl(arabicKey(q));
+  const arabic = s => noAl(arabicKey(s.arabic));
+  const near = atlas.surahs().filter(s => { const [name] = nameKeys(s.latin); return keys.some(k => name.startsWith(k)) || (ar.length > 1 && arabic(s).startsWith(ar)); });
+  const exact = atlas.surahs().filter(s => keys.includes(nameKeys(s.latin)[0]) || arabic(s) === ar);
   return [...new Map([...exact, ...found, ...near].map(s => [s.number, s])).values()].slice(0, 8);
 }
 
-/** Find a page number, "4:101", a surah name, or words of the text. */
+/** Find a page number, "4:101", a surah name, "البقرة 255", or words of the text. */
 export async function search(query, limit = 60) {
   const q = fromArabicDigits(query.trim());
   if (!q) return [];
@@ -165,6 +175,11 @@ export async function search(query, limit = 60) {
   if (/^\d+$/.test(q)) {
     if (+q >= 1 && +q <= PAGES) out.push({ kind: 'page', page: +q });
     if (+q >= 1 && +q <= 114) out.push({ kind: 'surah', surah: +q, page: atlas.pageOfSurah(+q) });
+    return out;
+  }
+  const named = q.match(/^(.*?[^\d\s:：،,\-])[\s:：،,\-]*(?:\s(?:[آاأ]ي[ةه]|ayah?|verse)\s*)?(\d+)$/i), of = named && findSurahs(named[1])[0];
+  if (of && +named[2] >= 1 && +named[2] <= of.ayahCount) {
+    out.push({ kind: 'ayah', surah: of.number, ayah: +named[2], page: atlas.pageOf(of.number, +named[2]) });
     return out;
   }
   for (const s of findSurahs(q)) out.push({ kind: 'surah', surah: s.number, page: s.page });

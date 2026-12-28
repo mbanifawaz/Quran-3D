@@ -38,8 +38,8 @@
 <button id="prev" class="turn" data-label="prevPage"><svg><use href="#i-right"/></svg></button>
 <button id="view3d" class="float icon" data-label="view3d" aria-pressed="true"><svg><use href="#i-cube"/></svg></button>
 <div id="shahada" lang="ar" dir="rtl" role="img" aria-label="أشهد أن لا إله إلا الله وأشهد أن محمدا رسول الله"><i></i><p><span>أَشْهَدُ أَنْ</span> <span>لَا إِلٰهَ إِلَّا اللّٰهُ</span> <span>وَأَشْهَدُ أَنَّ</span> <span>مُحَمَّدًا رَسُولُ اللّٰهِ</span></p><i></i></div>
-<aside id="reel" class="reel" data-label="sources"><div class="glass"><div id="reelRoll" class="roll"></div></div></aside>
 <div id="cover"><button id="openBook"><b data-t="continueAt"></b><span id="continueAt"></span></button><div class="more"><div id="coverMarks"></div><button id="coverIndex"><svg><use href="#i-book"/></svg><span data-t="index"></span></button><button id="coverCinema" data-needs="sound"><svg><use href="#i-film"/></svg><span data-t="cinema"></span></button></div><small data-t="createdBy"></small><button class="notice" data-t="notice" aria-haspopup="dialog"></button></div>
+<aside id="reel" class="reel" data-label="sources"><div class="glass"><div id="reelRoll" class="roll"></div></div></aside>
 <button id="follow" class="chip" hidden data-t="backToAyah"></button>
 
 <button id="cineStop" hidden data-label="cineStop"><span data-t="cineStop"></span></button>
@@ -109,7 +109,7 @@
     <div class="opt"><span data-t="zoom"></span><span class="pair"><button class="icon" id="zOut" data-label="zoomOut">−</button><button class="icon" id="zIn" data-label="zoomIn">+</button></span></div>
     <label class="opt"><span data-t="translation"></span><select id="sTr"></select></label>
     <button id="closeBook" class="wide" data-t="closeMushaf"></button>
-    <h3 data-t="offTitle"></h3>
+    <h3 id="offTitle" data-t="offTitle"></h3>
     <ul id="offList" class="offlist"></ul>
     <button id="offline" data-needs="net" class="wide" data-t="offline"></button>
     <button id="install" class="wide" data-t="install" hidden></button>
@@ -131,7 +131,7 @@
 </dialog>
 
 <div id="toast" role="status" aria-live="polite"></div>
-<div id="splash"><img src="icons/192.png" alt="" width="96" height="96"><p id="splashText" class="basmalah" lang="ar" dir="rtl"><span>بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</span></p><div id="load" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="5" data-label="loading"><i></i></div></div>
+<div id="splash"><img src="icons/192.png" alt="" width="96" height="96"><p id="splashText" class="basmalah" lang="ar" dir="rtl"><span>بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</span></p><div id="load" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="5" data-label="loading"><i></i></div><a id="slow" href="./"><span lang="ar" dir="rtl">إعادة المحاولة</span> · <span lang="en" dir="ltr">Try again</span></a></div>
 
 <svg width="0" height="0" class="defs" aria-hidden="true"><defs>
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>

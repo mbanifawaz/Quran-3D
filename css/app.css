@@ -33,12 +33,13 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 #bookmark[aria-pressed=true] svg{fill:currentColor}
 .title{min-height:44px;padding:0 8px;text-align:start;display:flex;flex-direction:column;justify-content:center;min-width:0;line-height:1.25}
 .title b,.title span{max-width:100%;overflow:hidden;text-overflow:ellipsis}.title i{font-style:normal}.title b{font-size:1.0625rem;font-weight:600;white-space:nowrap}.title span{font-size:0.8125rem;color:var(--dim);white-space:nowrap}
+.title .short{display:none}[dir=ltr] #nextAyah svg,[dir=ltr] #prevAyah svg{transform:scaleX(-1)}
 .main{background:var(--gold);color:#17342b;border-radius:50%;width:46px;height:46px;margin-inline:4px}.main:hover{background:#e6c77c}
 .busy{animation:pulse 1s infinite alternate}@keyframes pulse{to{opacity:.45}}
 .reciter{min-width:0;flex:0 1 230px;min-height:44px;padding:0 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.3}
 .reciter span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.reciter small{color:var(--dim);font-size:0.8125rem}
-.turn{position:fixed;z-index:3;top:50%;translate:0 -50%;width:44px;height:88px;display:grid;place-items:center;border-radius:14px;color:var(--fg);opacity:.75;transition:opacity .25s}
-.turn:hover{opacity:1;background:rgba(255,255,255,.08)}#next{left:calc(var(--l) + 6px)}#prev{right:calc(var(--r) + 6px)}
+.turn{position:fixed;z-index:3;top:50%;translate:0 -50%;width:44px;height:72px;display:grid;place-items:center;border-radius:14px;color:var(--fg);background:var(--bar);opacity:.85;transition:opacity .25s}
+.turn:hover{opacity:1}#next{left:calc(var(--l) + 6px)}#prev{right:calc(var(--r) + 6px)}
 .float{position:fixed;z-index:3;right:calc(var(--r) + 10px);bottom:calc(var(--b) + 64px);background:var(--bar);border-radius:50%;transition:opacity .25s}.bare .float{opacity:0;pointer-events:none;visibility:hidden}
 #cover{position:fixed;z-index:4;inset:auto 0 calc(var(--b) + 26px);display:flex;flex-direction:column;align-items:center;gap:12px;opacity:0;visibility:hidden;transition:opacity .5s,visibility .5s}
 #cineStop{position:fixed;z-index:8;inset:0;width:100%;height:100%;border-radius:0;cursor:none;display:flex;align-items:flex-end;justify-content:center;padding-bottom:calc(var(--b) + 28px);background:radial-gradient(ellipse at center,transparent 58%,rgba(0,0,0,.5));animation:dim 1.6s both}#cineStop[hidden]{display:none}#cineStop:focus-visible{outline:none}
@@ -132,5 +133,10 @@ input[type=range],input[type=checkbox]{accent-color:var(--accent)}input[type=ran
 @media(max-width:480px){.net span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 #cover .notice{position:relative;color:#f6e3ae;font-size:0.8125rem;font-weight:600;padding:5px 16px;border-radius:99px;background:rgba(8,24,20,.72)}#cover .notice:hover{background:rgba(8,24,20,.92)}#cover .notice::after{content:"";position:absolute;inset:-6px 0}
 .sheet.tall{max-height:82dvh}@media(max-height:520px){.sheet{max-height:88dvh}}#nApp li{line-height:1.6}
+@media(max-width:480px){.title .long{display:none}.title .short{display:inline}.reciter{padding:0 4px}.reciter span{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.2;font-size:0.8125rem}.reciter small{line-height:1.2;white-space:nowrap}}
+@media(max-width:400px){.ayahbar{gap:0}.ayahbar button:not(.icon){flex:1 1 auto;padding-inline:2px;font-size:0.75rem}}
+.panel p a,.panel small a{color:var(--accent)}.panel input[type=search]::-webkit-search-cancel-button{filter:grayscale(1)}
+/* Shown by the page itself when the app has not started: a file did not load. The app removes it when it starts. */
+#slow{color:var(--gold);padding:12px;text-decoration:none;font-weight:600;animation:slow 15s step-end!important}@keyframes slow{from{visibility:hidden}}
 /* Slow graphics cards: see LEVELS in js/book.js */
 .lite .bar{background:linear-gradient(var(--bar),var(--bar)),var(--bg2)}.lite *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.lite #shahada span{animation:none}

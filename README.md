@@ -37,7 +37,7 @@ ayah begins at that ayah, and play after a pause goes on from the same word. Rec
 
 The connection button in the top bar switches the app offline for testing; controls that need internet are hidden while offline.
 
-The last page and the bookmarks are kept on the device, so the address stays clean. A link ending in `#p=255` opens that page once.
+The last page and the bookmarks are kept on the device, so the address stays clean. A link ending in `#p=255` goes to that page once; the mushaf still starts closed if that setting is on.
 
 ## Controls
 
@@ -51,6 +51,7 @@ The last page and the bookmarks are kept on the device, so the address stays cle
 | Turn the view | two fingers together | right-button drag, double-click resets |
 | Play | button | Space |
 | Next / previous ayah | buttons, or tap an ayah | ↓ / ↑ (recited while playing, otherwise selected) |
+| TV remote | | ← / → turn the page, ↑ / ↓ go to the bars, OK opens the ayah menu |
 | Also | tap a margin hides the bars | V view, N night, B bookmark, L repeat, H bars, F full screen, C close, / search |
 
 The closed mushaf shows the credits in a scrolling frame; hovering or holding it pauses the scroll. The list is `CREDITS` in `js/i18n.js`.
@@ -63,7 +64,7 @@ the pages (`setLite` in `js/scene.js`). While reading it keeps watching: lower w
 A page at rest is always drawn at full resolution.
 
 With the simple light, meant for TVs and other slow devices, the pages are drawn by the processor in small slices and loaded in strips,
-and they keep one size. Pages that are not on show are only prepared while nothing moves, on every device.
+and they keep one size. Pages that are not on show wait until nothing moves before they are prepared, but not longer than four seconds.
 
 ## Updates
 
