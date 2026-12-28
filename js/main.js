@@ -523,8 +523,28 @@ async function downloadMushaf() {
     if (await quran.savedText(quran.MUYASSAR, v ?? undefined) < 114) await quran.saveText(quran.MUYASSAR, v, p => show(0.5 + p * 0.2));
     if (x) await quran.saveText(x.key, x.version, p => show(0.7 + p * 0.15));
     await quran.downloadTajweed(p => show(0.85 + p * 0.15));
-    downloading = false; await offlineList(); netState();
+    downloading = false; await offlineList(); netState(); renewDownloads();
   } catch (e) { console.warn(e); downloading = false; b.textContent = t('offlineFail'); b.disabled = false; }
+}
+/**
+ * What was downloaded whole stays whole and current without being asked: a text that has a new version is fetched again
+ * and replaces the old one, and so are the pages that an app update changed. Recitations never change.
+ */
+let renewing = false;
+async function renewDownloads() {
+  if (renewing || downloading || savingText || !net.online() || navigator.connection?.saveData) return;
+  renewing = true;
+  try {
+    const s = await quran.saved(), whole = store.get('whole'), now = { pages: whole.pages || s.pages >= quran.PAGES, tajweed: whole.tajweed || s.tajweed >= quran.PAGES };
+    if (now.pages !== whole.pages || now.tajweed !== whole.tajweed) store.set('whole', now);   // remembered, because an update can remove some of them
+    if (now.pages && s.pages < quran.PAGES) await quran.downloadAll(() => {});
+    if (now.tajweed && s.tajweed < quran.PAGES) await quran.downloadTajweed(() => {});
+    for (const key of await quran.savedTexts()) {
+      const v = await quran.versionOf(key);
+      if (v && await quran.savedText(key, v) < 114) await quran.saveText(key, v, () => {});
+    }
+  } catch (e) { console.warn('downloads will be renewed later', e); }
+  renewing = false;
 }
 // ---------- downloads: recitations and more translations ----------
 const surahCount = n => lang !== 'ar' ? `${n} ${n === 1 ? 'surah' : 'surahs'}` : n === 1 ? 'سورة واحدة' : n === 2 ? 'سورتان' : `${num(n)} ${n % 100 >= 3 && n % 100 <= 10 ? 'سور' : 'سورة'}`;
@@ -867,6 +887,7 @@ async function start() {
   }
   onPage(); loadReciters(); covered(book.closed);
   sound.readSaved().then(soundState);
+  setTimeout(renewDownloads, 8000); addEventListener('online', () => setTimeout(renewDownloads, 8000));
   if (was) { if (was.selected && !book.closed) select(was.selected); nowAyah(); marks(); onState(); }
   if (store.get('tajweed') && !net.online()) setTajweed(true, true);   // online, netState() has asked already
   const gone = () => $('splash').classList.add('gone');
