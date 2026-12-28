@@ -15,6 +15,10 @@ Plain HTML, CSS and JavaScript: no build step, no packages to install, no accoun
 
 All paths are relative, so any repository name works. `id` in `manifest.webmanifest` is `/Quran-3D/`; change it if the repository has another name.
 
+## Android TV app
+
+On an Android TV the site works in a browser, or as a small app with its own icon: [tv-build/quran3d-tv.apk](tv-build/quran3d-tv.apk). How to install or build it: [tv-build/README.md](tv-build/README.md).
+
 ## What comes from where
 
 | What | Source | Where it lives |
