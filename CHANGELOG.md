@@ -14,6 +14,7 @@ The app shows this file under "What's new". Newest first: one `##` per day, with
 - تذكير يومي بإشعار في الوقت الذي تختاره، يتبع أي تغيير في وردك، ولا يصلك إن أتممته. وعلى iPhone يعمل بعد تثبيت التطبيق على الشاشة الرئيسية. ويمكن أيضًا إضافته إلى تقويم جهازك.
 - تقويم لأيام القراءة، وسجل للختمات.
 - سورة الكهف يوم الجمعة وسورة الملك كل ليلة، اختياريتان.
+- عدد الزيارات في زاوية الصفحة الأولى. يُحسب الجهاز مرة في اليوم، ولا يُحفظ شيء عن القارئ.
 
 ### English
 
@@ -25,6 +26,7 @@ The app shows this file under "What's new". Newest first: one `##` per day, with
 - A daily reminder as a notification at the time you choose. It follows any change to your wird, and does not come once you have finished. On iPhone it works after adding the app to the Home Screen. You can also add it to your calendar.
 - A calendar of your reading days, and a list of your khatmas.
 - Al-Kahf on Friday and al-Mulk every night, both optional.
+- The number of visits, in the corner of the first page. A device counts once a day, and nothing about the reader is kept.
 
 ## 2026-12-28
 

@@ -7,3 +7,7 @@ CREATE TABLE IF NOT EXISTS reminders (
   seen INTEGER NOT NULL        -- the day the app last asked, in days since 1970
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS due ON reminders (next_at);
+CREATE TABLE IF NOT EXISTS counts (
+  name TEXT PRIMARY KEY,       -- 'visits'
+  n INTEGER NOT NULL
+) WITHOUT ROWID;

@@ -11,7 +11,7 @@ export function database() {
   return { prepare, batch: async list => { for (const q of list) await q.run(); } };
 }
 export function local(origin) {
-  const env = { DB: database(), ORIGIN: origin, SITE: 'https://mbanifawaz.github.io/Quran-3D/', VAPID_KEY: fs.readFileSync(file, 'utf8'), LIMIT: { limit: async () => ({ success: true }) } };
+  const env = { DB: database(), ORIGIN: origin, SITE: 'https://mbanifawaz.github.io/Quran-3D/', VAPID_KEY: fs.readFileSync(file, 'utf8'), LIMIT: { limit: async () => ({ success: true }) }, VISIT_LIMIT: { limit: async () => ({ success: true }) } };
   setInterval(() => worker.scheduled({ scheduledTime: Date.now() }, env).catch(console.error), 5000).unref();
   return async (req, res, at) => {
     const body = []; for await (const c of req) body.push(c);

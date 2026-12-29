@@ -1,5 +1,6 @@
 import * as quran from './quran.js';
 import * as store from './store.js';
+import * as visits from './visits.js';
 import * as net from './net.js';
 import { Book } from './book.js';
 import { Player } from './player.js';
@@ -107,8 +108,13 @@ function creditsReel() {
   parts[1].inert = true; parts[1].setAttribute('aria-hidden', 'true');
   $('reelRoll').replaceChildren(...parts);
 }
+function visitsText() {
+  const n = visits.total();
+  $('visits').hidden = !n; $('visits').textContent = `${t('visits')} ${lang === 'ar' ? num(n.toLocaleString('en')).replaceAll(',', '٬') : n.toLocaleString('en')}`;
+}
 /** The closed mushaf offers the last page and the newest bookmarks. */
 function coverText() {
+  visitsText();
   const n = book.page, [s] = here();
   const now = reading();
   $('continueAt').textContent = `${now ? now.name + ' · ' : ''}${lang === 'ar' ? 'سورة ' : 'Surah '}${surahName(s)} · ${t('page')} ${num(n)}`;
@@ -1099,6 +1105,7 @@ async function start() {
   const drawn = book.closed ? null : new Promise(r => { book.addEventListener('drawn', r, { once: true }); setTimeout(r, 6000); });
   await loaded(0.7);
   Promise.all([book.test(n => loaded(0.7 + 0.25 * n)), drawn]).then(() => loaded(1)).then(gone);
+  if (net.online()) visits.visit().then(visitsText).catch(e => console.warn(e));
   if (net.online()) quran.checkForUpdate().then(v => { if (v) book.redraw(); }).catch(() => {});
   // For checks from the browser console.
   globalThis.quran3d = { book, player, quran, wird };

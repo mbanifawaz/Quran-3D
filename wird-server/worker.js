@@ -1,6 +1,7 @@
 // The daily reminder: a Cloudflare Worker that wakes the app of each reader who asked for it, at their time.
 // The push is empty. The app itself writes the words, on the device, so nothing about the reading passes here.
 // Kept for each device: its push address, the time, the time zone, the next reminder, and when the app last asked.
+// It also counts visits to the app: one total, with nothing about who visited.
 
 const PER_RUN = 45;                 // the free plan allows 50 outgoing requests in a run
 const UNSEEN_DAYS = 180;            // a device whose app was not opened for so long is forgotten
@@ -79,8 +80,21 @@ async function run(env, now) {
 }
 
 // ---------- the app asks ----------
+/** The number of visits. POST adds one, GET only reads, also from the address bar. The app adds at most one a day for each device. */
+async function visits(request, env) {
+  if (request.method === 'OPTIONS') return [204];
+  if (!['GET', 'POST'].includes(request.method)) return [405];
+  const add = request.method === 'POST';
+  if (add && request.headers.get('origin') !== env.ORIGIN) return [403];
+  const { success } = await env.VISIT_LIMIT.limit({ key: request.headers.get('cf-connecting-ip') ?? 'none' });
+  if (!success) return [429];
+  const { results } = await env.DB.prepare(add ? "INSERT INTO counts (name, n) VALUES ('visits', 1) ON CONFLICT (name) DO UPDATE SET n = n + 1 RETURNING n" : "SELECT n FROM counts WHERE name = 'visits'").all();
+  return [200, { visits: results[0]?.n ?? 0 }];
+}
 async function answer(request, env, now) {
-  if (new URL(request.url).pathname !== '/reminder') return [404];
+  const { pathname } = new URL(request.url);
+  if (pathname === '/visits') return visits(request, env);
+  if (pathname !== '/reminder') return [404];
   if (request.method === 'OPTIONS') return [204];
   if (!['PUT', 'DELETE'].includes(request.method)) return [405];
   if (request.headers.get('origin') !== env.ORIGIN) return [403];
@@ -108,7 +122,7 @@ export default {
   async fetch(request, env) {
     let status, body;
     try { [status, body] = await answer(request, env, Date.now()); } catch (e) { console.error(e); status = 500; }
-    return new Response(body ? JSON.stringify(body) : null, { status, headers: { 'access-control-allow-origin': env.ORIGIN, 'access-control-allow-methods': 'PUT, DELETE', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400', vary: 'origin', ...body && { 'content-type': 'application/json' } } });
+    return new Response(body ? JSON.stringify(body) : null, { status, headers: { 'access-control-allow-origin': env.ORIGIN, 'access-control-allow-methods': 'GET, POST, PUT, DELETE', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400', vary: 'origin', ...body && { 'content-type': 'application/json', 'cache-control': 'no-store' } } });
   },
   async scheduled(event, env) { await run(env, Math.max(event.scheduledTime, Date.now())); },
 };
