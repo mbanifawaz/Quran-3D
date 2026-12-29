@@ -110,7 +110,9 @@ function creditsReel() {
 }
 function visitsText() {
   const n = visits.total();
-  $('visits').hidden = !n; $('visits').textContent = `${t('visits')} ${lang === 'ar' ? num(n.toLocaleString('en')).replaceAll(',', '٬') : n.toLocaleString('en')}`;
+  const count = lang === 'ar' ? num(n.toLocaleString('en')).replaceAll(',', '٬') : n.toLocaleString('en'), says = `${t('visits')} ${count}`;
+  $('visits').hidden = !n; $('visits').lastElementChild.textContent = count; $('visits').title = says; $('visits').setAttribute('aria-label', says);
+  $('visits').onclick = () => toast(`${says}. ${t('visitsInfo')}`, null, null, false, 6000);
 }
 /** The closed mushaf offers the last page and the newest bookmarks. */
 function coverText() {
