@@ -1,0 +1,12 @@
+{
+  "name": "wird",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-28",
+  "account_id": "8aa0c80e24e2bbf5d27093c20d91c149",   // the Quran 3D account; not a secret
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": { "SITE": "https://mbanifawaz.github.io/Quran-3D/", "ORIGIN": "https://mbanifawaz.github.io" },
+  "d1_databases": [{ "binding": "DB", "database_name": "wird", "database_id": "d10ee1a8-d1a5-4dd3-93a8-145e1777159f" }],
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }]
+}

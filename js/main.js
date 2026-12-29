@@ -7,11 +7,13 @@ import * as sound from './recitations.js';
 import * as library from './library.js';
 import { drawPage, lift, THEMES } from './page-art.js';
 import { T, CREDITS, NOTICE } from './i18n.js';
+import * as wird from './wird.js';
+import { createWird } from './wird-ui.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-let lang = store.get('lang'), theme = store.get('theme'), book, player, selected = null, following = true, held = false, hifz = false, shown = new Set(), picked = false, scheme = null, reciterList = null;
+let lang = store.get('lang'), theme = store.get('theme'), book, player, selected = null, following = true, held = false, hifz = false, shown = new Set(), picked = false, scheme = null, reciterList = null, wirdUi = null;
 const t = k => T[lang][k] ?? k;
 const num = n => lang === 'ar' ? String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]) : String(n);
 const digits = s => lang === 'ar' ? num(s).replace('.', '٫') : String(s);
@@ -45,7 +47,7 @@ function applyLang() {
   // The recitation buttons follow the reading direction: the next ayah is on the left in Arabic and on the right in English.
   const [left, right] = lang === 'ar' ? ['nextAyah', 'prevAyah'] : ['prevAyah', 'nextAyah'];
   $('playPause').before($(left)); $('playPause').after($(right));
-  for (const id of ['rN', 'sSpeed', 'sSleep', 'sGoal']) for (const o of $(id).options) if (o.value !== '0') o.textContent = digits(o.value) + (id === 'sSpeed' ? '×' : '');
+  for (const id of ['rN', 'sSpeed', 'sSleep']) for (const o of $(id).options) if (o.value !== '0') o.textContent = digits(o.value) + (id === 'sSpeed' ? '×' : '');
   creditsReel();
   $('credits').replaceChildren(...CREDITS.map(([url, name, what, licence]) => {
     const li = el('li'), a = el('a', '', name[lang]); a.href = url; a.target = '_blank'; a.rel = 'noopener';
@@ -76,7 +78,7 @@ async function draw(canvas, n, signal, pause) {
     return await drawPage(canvas, page, THEMES[theme], { surah: 'سورة ' + surah(s).arabic, juz: 'الجزء ' + arNum(quran.atlas.juzOf(s, a)), page: arNum(n) }, scheme, pause);
   } finally { page.free(); }
 }
-let dwell, asked = null;   // asked: the ayah a surah or juz was opened at, which can start in the middle of a page
+let asked = null;   // asked: the ayah a surah or juz was opened at, which can start in the middle of a page
 const here = () => asked && quran.atlas.pageOf(...asked) === book.page ? asked : firstAyah(book.page);
 const marked = () => book.visiblePages().find(p => store.get('bookmarks').some(b => b.page === p && !b.s));
 function onPage() {
@@ -85,13 +87,12 @@ function onPage() {
   store.set('page', n); moveReading(n);
   $('surahName').replaceChildren(el('i', '', lang === 'ar' ? 'سورة ' : 'Surah '), surahName(s));
   const juz = num(quran.atlas.juzOf(s, a));
-  $('where').replaceChildren(el('span', 'long', `${t('page')} ${num(n)} · ${t('juz')} ${juz}${reading() ? ` · ${reading().name}` : ''}`), el('span', 'short', `${t('pageShort')} ${num(n)} · ${t('juzShort')} ${juz}`));
+  $('where').replaceChildren(el('span', 'long', `${t('page')} ${num(n)} · ${t('juz')} ${juz}${reading() ? ` · ${reading().name}` : ''}${wirdUi?.where() ?? ''}`), el('span', 'short', `${t('pageShort')} ${num(n)} · ${t('juzShort')} ${juz}`));
   $('bookmark').setAttribute('aria-pressed', !!marked());
-  clearTimeout(dwell); dwell = setTimeout(countRead, 12000);
   if (selected && !book.visiblePages().includes(quran.atlas.pageOf(...selected))) select(null);   // its page was turned away
   if (picked && !asked && player.now && book.visiblePages().includes(quran.atlas.pageOf(...player.now))) { picked = false; nowAyah(); }
   if (!book.missing) hush(); else if (net.online()) book.retry(); else pageFailed();   // it can have failed before it came into view
-  readerText(); updateFollow(); keepAwake(); placeBar();
+  readerText(); updateFollow(); keepAwake(); placeBar(); wirdUi?.line();
 }
 function pageFailed() { toast(t(net.online() ? 'pageError' : 'needNet'), t('retry'), () => book.retry(), true); }
 /** The framed credits beside the closed mushaf. The text is there twice, so the loop has no seam. */
@@ -111,9 +112,10 @@ function coverText() {
   const n = book.page, [s] = here();
   const now = reading();
   $('continueAt').textContent = `${now ? now.name + ' · ' : ''}${lang === 'ar' ? 'سورة ' : 'Surah '}${surahName(s)} · ${t('page')} ${num(n)}`;
-  // The other readings come first, then the newest bookmarks.
-  const others = store.get('readings').filter(r => r !== now && r.id !== now?.id).slice(0, 4);
-  $('coverMarks').replaceChildren(...[...others, ...store.get('bookmarks').slice(0, Math.max(0, 3 - others.length))].map(b => {
+  // Today's wird comes first, then the other readings, then the newest bookmarks.
+  const plans = wird.plans(), today = wirdUi?.chips() ?? [];
+  const others = store.get('readings').filter(r => r !== now && r.id !== now?.id && !plans[r.id]).slice(0, Math.max(0, 4 - today.length));
+  $('coverMarks').replaceChildren(...today, ...[...others, ...store.get('bookmarks').slice(0, Math.max(0, 3 - others.length - today.length))].map(b => {
     const k = el('button'), i = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
     u.setAttribute('href', b.id ? '#i-book' : '#i-mark'); i.append(u);
     k.append(i, el('span', '', b.id ? `${b.name} · ${t('page')} ${num(b.page)}` : b.s ? refText(b.s, b.a) : `${surahName(firstAyah(b.page)[0])} · ${t('page')} ${num(b.page)}`));
@@ -135,15 +137,20 @@ async function readerText() {
     return sec;
   }));
 }
-function countRead() {
-  const day = new Date().toLocaleDateString('en-CA'); let d = store.get('today');
-  if (d.day !== day) d = { day, pages: [] };
-  if (!document.hidden) for (const p of book.visiblePages()) if (!d.pages.includes(p)) d.pages.push(p);
-  store.set('today', d); goalText();
+/** The pages being read now: in view and drawn, with nothing over them and no recitation. */
+const beingRead = () => document.hidden || book.closed || book.turn || book.missing || book.cinema || player.playing || document.querySelector('dialog[open]') ? [] : book.visiblePages();
+/** Go on with a wird: its reading opens at the first page that is still to be read. */
+function goWird(id) {
+  const p = wird.plan(id), at = p.next, named = id === 'main' ? null : +id;
+  store.set('reading', named); if (named) store.set('readings', store.get('readings').map(r => r.id === named ? { ...r, page: at, at: Date.now() } : r));
+  goPage(at, p.mark);
 }
-function goalText() {
-  const g = +store.get('goal'), d = store.get('today'), n = d.day === new Date().toLocaleDateString('en-CA') ? d.pages.length : 0;
-  $('goalText').hidden = !g; $('goalText').textContent = t('goalText').replace('{n}', num(n)).replace('{g}', num(g));
+function goPage(n, ayah = null) {
+  for (const d of panels()) d.close();   // the wird is opened from Settings, which would stay on top
+  asked = null; held = false; following = !player.playing; pick(n, ayah);
+  if (ayah && book.closed) book.addEventListener('opened', () => select(ayah), { once: true });
+  if (n !== book.page) book.go(n); else if (book.closed) book.open(); else onPage();
+  if (ayah && !book.closed) select(ayah);
 }
 /** The reader chose a place while the recitation rests: play starts there. Turning pages by hand does not count. */
 function pick(page, ayah = null) {
@@ -233,10 +240,10 @@ function addReading(name) {
   onPage(); toast(`${reading().name}: ${t('readingOn')}`);
 }
 function removeReading(r) {
-  const before = store.get('readings'), open = store.get('reading');
+  const back = wird.snapshot(), before = store.get('readings'), open = store.get('reading');
   store.set('readings', before.filter(x => x.id !== r.id)); if (open === r.id) store.set('reading', null);
-  onPage();
-  toast(`${t('removed')}: ${r.name}`, t('undo'), () => { store.set('readings', [r, ...store.get('readings')]); if (open === r.id && Math.abs(book.page - r.page) <= 2) store.set('reading', r.id); onPage(); if ($('dIndex').open) renderIndex(); });
+  wird.removePlan(r.id); onPage();
+  toast(`${t('removed')}: ${r.name}`, t('undo'), () => { back(); store.set('readings', [r, ...store.get('readings')]); if (open === r.id && Math.abs(book.page - r.page) <= 2) store.set('reading', r.id); onPage(); if ($('dIndex').open) renderIndex(); });
 }
 /** The list of readings, with a field for a new one. */
 function readingRows() {
@@ -244,7 +251,7 @@ function readingRows() {
   name.type = 'text'; name.maxLength = 30; name.autocomplete = 'off'; name.placeholder = t('readingHint'); name.setAttribute('aria-label', t('readingHint'));
   form.append(name, add); form.onsubmit = e => { e.preventDefault(); addReading(name.value); renderIndex(); };
   return [el('h3', '', t('readings')), el('p', 'note', t('readingsNote')), form, ...[...store.get('readings')].sort((a, b) => b.at - a.at).map(r => item({
-    title: r.name, sub: `${surahName(firstAyah(r.page)[0])} · ${t('page')} ${num(r.page)} · ${num(Math.round(r.page / 6.04))}%`, on: r.id === now?.id,
+    title: r.name, sub: `${surahName(firstAyah(r.page)[0])} · ${t('page')} ${num(r.page)} · ${num(Math.round(r.page / 6.04))}%${wird.plans()[r.id] ? ` · ${wirdUi.summary(r.id)}` : ''}`, on: r.id === now?.id,
     go: () => { $('dIndex').close(); openReading(r); }, del: () => { removeReading(r); renderIndex(); document.querySelector('[data-tab=marks]').focus(); },
   }))];
 }
@@ -859,9 +866,10 @@ function worker() {
   document.addEventListener('close', () => setTimeout(renew), true);   // a panel was closed
 }
 
+const wirdState = () => { $('sWird').textContent = wirdUi.summary(reading()?.id ?? 'main') || t('choose'); };
 function openSettings() {
   $('closeBook').hidden = book.closed; $('sReciter').textContent = $('reciterName').textContent;
-  goalText(); translationSettings(); $('ver').textContent = `${t('dataVer')}: ${quran.dataVersion()}`; open($('dSettings'));
+  wirdState(); translationSettings(); $('ver').textContent = `${t('dataVer')}: ${quran.dataVersion()}`; open($('dSettings'));
   return offlineList();
 }
 /** What's new, read from CHANGELOG.md: "## date", then "### language", then "- line". */
@@ -882,14 +890,14 @@ async function openNews() {
 const tv = () => androidTv || /\bTV\b|SmartTV|GoogleTV|BRAVIA|\bAFT|Tizen|Web0S/i.test(navigator.userAgent) || matchMedia('(any-pointer: none)').matches;
 const reachable = boxes => boxes.flatMap(b => [b, ...b.querySelectorAll('*')]).filter(x => x.matches('button,a[href],input,select,summary') && !x.disabled && !x.closest('[inert]') && (x.tagName === 'SUMMARY' || !x.closest('details:not([open])')) && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
 /** Focus the nearest control in that direction. */
-function moveFocus(from, all, dx, dy) {
+function moveFocus(from, all, dx, dy, side = 2) {
   const mid = r => [(r.left + r.right) / 2, (r.top + r.bottom) / 2], a = from.getBoundingClientRect(), [ax, ay] = mid(a);
   let best = null, least = Infinity;
   for (const x of all) {
     if (x === from) continue;
     const r = x.getBoundingClientRect(), [bx, by] = mid(r), ahead = dx ? (bx - ax) * dx : (by - ay) * dy;
     if (ahead < 4) continue;
-    const aside = dx ? Math.max(0, r.top - a.bottom, a.top - r.bottom) * 6 + Math.abs(by - ay) * 0.3 : Math.max(0, r.left - a.right, a.left - r.right) * 2 + Math.abs(bx - ax) * 0.1;
+    const aside = dx ? Math.max(0, r.top - a.bottom, a.top - r.bottom) * 6 + Math.abs(by - ay) * 0.3 : Math.max(0, r.left - a.right, a.left - r.right) * side + Math.abs(bx - ax) * 0.1;
     if (ahead + aside < least) { least = ahead + aside; best = x; }
   }
   best?.focus();
@@ -897,10 +905,10 @@ function moveFocus(from, all, dx, dy) {
 /** Up and down in a panel: to the next control when it is near, else through the text, so that a long tafsir can be read. */
 function moveInPanel(now, panel, dy) {
   const all = reachable([panel]), box = panel.querySelector('.scroll,.list');
-  if (!box || (dy > 0 ? box.scrollTop + box.clientHeight >= box.scrollHeight - 2 : box.scrollTop <= 0)) { moveFocus(now, all, 0, dy); return; }
+  if (!box || (dy > 0 ? box.scrollTop + box.clientHeight >= box.scrollHeight - 2 : box.scrollTop <= 0)) { moveFocus(now, all, 0, dy, 0.1); return; }
   const v = box.getBoundingClientRect(), within = more => all.filter(x => { const r = x.getBoundingClientRect(); return box.contains(x) && x !== now && r.bottom > v.top + 4 - more && r.top < v.bottom - 4 + more; });
   const r = now.getBoundingClientRect(), left = box.contains(now) && (r.bottom < v.top || r.top > v.bottom);   // the text was scrolled away from the control
-  if (left) (dy > 0 ? within(0)[0] : within(0).at(-1))?.focus({ preventScroll: true }); else moveFocus(now, within(v.height * 0.3), 0, dy);
+  if (left) (dy > 0 ? within(0)[0] : within(0).at(-1))?.focus({ preventScroll: true }); else moveFocus(now, within(v.height * 0.3), 0, dy, 0.1);   // row by row, wherever the control of a row stands
   if (left || document.activeElement === now) box.scrollBy({ top: dy * v.height * 0.6, behavior: reduced.matches ? 'auto' : 'smooth' });
 }
 /**
@@ -977,13 +985,12 @@ function wire() {
   };
   $('rStop').onclick = () => { player.setRepeat(null); $('dRepeat').close(); };
   for (const b of $('themes').children) b.onclick = () => setTheme(b.dataset.theme);
-  for (const b of $('langs').children) b.onclick = () => { lang = b.dataset.lang; store.set('lang', lang); applyLang(); applyTheme(); onPage(); nowAyah(); if (selected) $('ayahRef').textContent = refText(...selected); loadReciters(); legend(); translationSettings(); offlineList(); netState(); };
+  for (const b of $('langs').children) b.onclick = () => { lang = b.dataset.lang; store.set('lang', lang); applyLang(); applyTheme(); onPage(); nowAyah(); if (selected) $('ayahRef').textContent = refText(...selected); loadReciters(); legend(); translationSettings(); offlineList(); netState(); wirdUi.language(); wirdState(); };
   $('sTurn').checked = store.get('turn3d'); $('sTurn').onchange = e => { store.set('turn3d', e.target.checked); book.turn3d = e.target.checked; };
   $('sTajweed').onchange = e => setTajweed(e.target.checked);
   $('sAwake').checked = store.get('keepAwake'); $('sAwake').onchange = e => { store.set('keepAwake', e.target.checked); keepAwake(); };
   $('sSpeed').value = store.get('speed'); $('sSpeed').onchange = e => { store.set('speed', +e.target.value); player.setRate(+e.target.value); };
   $('sSleep').onchange = e => setSleep(+e.target.value);
-  $('sGoal').value = store.get('goal'); $('sGoal').onchange = e => { store.set('goal', +e.target.value); goalText(); };
   $('zIn').onclick = () => book.setZoom(book.goal.zoom * 1.3); $('zOut').onclick = () => book.setZoom(book.goal.zoom / 1.3);
   $('offline').onclick = downloadMushaf; wireSaved();
   $('openBook').onclick = () => book.open(); $('closeTop').onclick = () => book.close(); $('closeBook').onclick = () => { $('dSettings').close(); book.close(); };
@@ -993,7 +1000,8 @@ function wire() {
   $('full').hidden = !document.documentElement.requestFullscreen || standalone;
   $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
   document.addEventListener('visibilitychange', keepAwake);
-  addEventListener('hashchange', () => { const n = linkedPage(); if (n) userGo(n); });
+  navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'wird') toWird(); });
+  addEventListener('hashchange', () => { if (location.hash === '#wird') { linkedPage(); toWird(); return; } const n = linkedPage(); if (n) userGo(n); });
   addEventListener('mousemove', e => { if (document.body.classList.contains('bare') && !book.touched && (e.clientY < 60 || e.clientY > innerHeight - 60)) bare(false); });
   addEventListener('keydown', e => {
     if (e.key === 'Tab') { bare(false); return; }
@@ -1019,6 +1027,8 @@ function wire() {
   });
 }
 
+/** From the reminder: today's wird, whatever was open. */
+function toWird() { for (const d of panels()) d.close(); if (book.cinema) stopCinema(); wirdUi.openToday(); }
 /** A link such as #p=255 opens that page once; then the address is clean again. */
 function linkedPage() {
   const n = +location.hash.match(/^#p=(\d+)$/)?.[1];
@@ -1044,10 +1054,10 @@ async function start() {
   player = new Player({ ayahCount: n => surah(n).ayahCount });
   player.reciter = store.get('reciter'); player.setRate(store.get('speed'));
   player.label = ([s, a]) => ({ title: refText(s, a), artist: $('reciterName').textContent });
-  const was = reopened(), page = linkedPage() || store.get('page');
+  const was = reopened(), wirdCall = location.hash === '#wird', page = linkedPage() || store.get('page');
   book = new Book($('book'), { page, draw, theme: THEMES[theme], turn3d: store.get('turn3d') && !reduced.matches, view3d: store.get('view3d'), closed: store.get('startClosed') && !was?.open });
   book.addEventListener('closed', () => setTimeout(renew, 1500)); player.addEventListener('state', () => { if (!player.playing) setTimeout(renew, 1500); });
-  const covered = on => { document.body.classList.toggle('closed', on); if (on) { clearTimeout(dwell); select(null); coverText(); } };
+  const covered = on => { document.body.classList.toggle('closed', on); if (on) { select(null); coverText(); } };
   book.addEventListener('opening', () => covered(false)); book.addEventListener('closed', () => covered(true)); book.addEventListener('closing', () => { select(null); if (player.playing) player.pause(); });
   // Opening and closing hide the button that was used, so the focus moves on.
   const lost = () => document.activeElement === document.body || getComputedStyle(document.activeElement).visibility === 'hidden' || $('cover').contains(document.activeElement);
@@ -1070,6 +1080,11 @@ async function start() {
   player.audio.addEventListener('timeupdate', driftCinema); book.addEventListener('closing', stopCinema);
   document.addEventListener('fullscreenchange', () => { if (wentFull && !document.fullscreenElement) stopCinema(); });   // Esc or Back left the full screen
   player.addEventListener('fallback', e => { if (!player.told) { player.told = true; toast(t(e.detail.sameReciter ? 'fallbackSame' : 'fallbackOther')); } });
+  wird.init(quran.atlas); quran.index().then(d => wird.setLengths(d.ayahs)).catch(() => {});
+  wirdUi = createWird({
+    t, num, digits, el, open, toast, surahName, refText, firstAyah, go: goWird, goPage: n => { leaveReading(n); goPage(n); }, select, selected: () => selected, active: () => String(reading()?.id ?? 'main'), reading: beingRead,
+    changed: () => { if (book.closed) coverText(); else onPage(); if ($('dSettings').open) wirdState(); },
+  });
   wire();
   if (was) {
     player.now = was.now ?? null; player.repeat = was.repeat ?? null; picked = !!was.picked; asked = was.asked ?? null;
@@ -1080,13 +1095,13 @@ async function start() {
   setTimeout(renewDownloads, 8000); addEventListener('online', () => setTimeout(renewDownloads, 8000));
   if (was) { if (was.selected && !book.closed) select(was.selected); nowAyah(); marks(); onState(); }
   if (store.get('tajweed') && !net.online()) setTajweed(true, true);   // online, netState() has asked already
-  const gone = () => $('splash').classList.add('gone');
+  const gone = () => { $('splash').classList.add('gone'); if (wirdCall) toWird(); };
   const drawn = book.closed ? null : new Promise(r => { book.addEventListener('drawn', r, { once: true }); setTimeout(r, 6000); });
   await loaded(0.7);
   Promise.all([book.test(n => loaded(0.7 + 0.25 * n)), drawn]).then(() => loaded(1)).then(gone);
   if (net.online()) quran.checkForUpdate().then(v => { if (v) book.redraw(); }).catch(() => {});
   // For checks from the browser console.
-  globalThis.quran3d = { book, player, quran };
+  globalThis.quran3d = { book, player, quran, wird };
 }
 start().catch(e => {
   console.error(e);

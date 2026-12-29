@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.quran.ws https://*.mp3quran.net https://quranenc.com https://quranpedia.net https://api.quranpedia.net; media-src data: blob: https://*.mp3quran.net https://everyayah.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://wird.quran-3d.workers.dev https://cdn.quran.ws https://*.mp3quran.net https://quranenc.com https://quranpedia.net https://api.quranpedia.net; media-src data: blob: https://*.mp3quran.net https://everyayah.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>المصحف ثلاثي الأبعاد</title>
 <meta name="description" content="مصحف المدينة ثلاثي الأبعاد مع التلاوة · A 3D Madinah mushaf with recitation">
 <meta name="theme-color" content="#0f2a24">
@@ -32,6 +32,7 @@
   <button class="icon" id="night" data-label="night"><svg><use href="#i-moon"/></svg></button>
   <button class="icon" id="openSettings" data-label="settings" aria-haspopup="dialog"><svg><use href="#i-gear"/></svg></button>
   <button class="icon" id="closeTop" data-label="closeMushaf"><svg><use href="#i-x"/></svg></button>
+  <i id="wLine" aria-hidden="true" hidden></i>
 </header>
 
 <button id="next" class="turn" data-label="nextPage"><svg><use href="#i-left"/></svg></button>
@@ -50,6 +51,7 @@
   <button id="abLoop" data-needs="sound"><svg><use href="#i-loop"/></svg><span data-t="loop"></span></button>
   <button id="abTafsir" data-needs="tafsir"><svg><use href="#i-book"/></svg><span data-t="tafsir"></span></button>
   <button id="abMark"><svg><use href="#i-mark"/></svg><span data-t="mark"></span></button>
+  <button id="abWird" hidden><svg><use href="#i-check"/></svg><span data-t="stopHere"></span></button>
   <button id="abCopy"><svg><use href="#i-copy"/></svg><span data-t="copy"></span></button>
   <button id="abClose" class="icon" data-label="close"><svg><use href="#i-x"/></svg></button>
 </section>
@@ -105,8 +107,7 @@
     <div class="opt"><span data-t="zoom"></span><span class="pair"><button class="icon" id="zOut" data-label="zoomOut">−</button><button class="icon" id="zIn" data-label="zoomIn">+</button></span></div>
     <label class="opt"><span data-t="translation"></span><select id="sTr"></select></label>
     <div class="opt"><span data-t="booksTitle"></span><button id="sBooks" class="pick" data-t="choose" aria-haspopup="dialog"></button></div>
-    <label class="opt"><span data-t="goal"></span><select id="sGoal"><option value="0" data-t="off"></option><option>2</option><option>4</option><option>5</option><option>10</option><option>20</option></select></label>
-    <p id="goalText" class="note" hidden></p>
+    <div class="opt"><span data-t="wirdName"></span><button id="sWird" class="pick" aria-haspopup="dialog"></button></div>
     <label class="opt"><span data-t="turn3d"></span><input type="checkbox" role="switch" id="sTurn"></label>
     <label class="opt"><span data-t="startClosed"></span><input type="checkbox" role="switch" id="sClosed"></label>
     <label class="opt"><span data-t="awake"></span><input type="checkbox" role="switch" id="sAwake"></label>
@@ -135,6 +136,53 @@
     <details class="fold"><summary data-t="sources"></summary><ul id="credits" class="credits"></ul></details>
     <p class="note" data-t="verify"></p>
     <p class="note" id="ver"></p>
+  </div>
+</dialog>
+
+<dialog id="dWird" class="panel side">
+  <header><h2 data-t="wirdName"></h2><button class="icon x" data-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <div class="scroll">
+    <label class="opt" id="wWhichRow"><span data-t="forReading"></span><select id="wWhich"></select></label>
+    <div id="wCard" class="card">
+      <b id="wToday"></b><p id="wLeft" class="note"></p>
+      <div id="wBar" class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" data-label="wirdToday"><i></i></div>
+      <p id="wAt" class="note"></p>
+      <button id="wGo" class="wide primary"></button>
+      <button id="wDone" class="wide" data-t="finishWird"></button>
+    </div>
+    <details class="fold" id="wEdit"><summary id="wEditName"></summary>
+      <div class="row chips" id="wKind"><button data-kind="amount" class="on" data-t="kindAmount"></button><button data-kind="khatma" data-t="kindKhatma"></button></div>
+      <div id="wAmount">
+        <div class="opt"><span data-t="amount"></span><span class="pair"><button class="icon" id="wLess" data-label="less">−</button><b id="wN" aria-live="polite"></b><button class="icon" id="wPlus" data-label="more">+</button></span></div>
+        <label class="opt"><span data-t="unit"></span><select id="wUnit"><option value="page" data-t="u_page"></option><option value="rub" data-t="u_rub"></option><option value="nisf" data-t="u_nisf"></option><option value="hizb" data-t="u_hizb"></option><option value="juz" data-t="u_juz"></option></select></label>
+      </div>
+      <div id="wKhatma" hidden>
+        <label class="opt"><span data-t="khatmaIn"></span><select id="wDays"></select></label>
+        <label class="opt" id="wEndRow" hidden><span data-t="endDate"></span><input type="date" id="wEnd"></label>
+      </div>
+      <label class="opt"><span data-t="startFrom"></span><select id="wFrom"></select></label>
+      <p id="wPace" class="note" aria-live="polite"></p>
+      <button id="wSave" class="wide primary"></button>
+      <button id="wStop" class="wide" data-t="stopWird" hidden></button>
+    </details>
+    <p class="note" data-t="wirdNote"></p>
+    <h3 data-t="reminder"></h3>
+    <label class="opt"><span data-t="remindMe"></span><input type="checkbox" role="switch" id="wRemind"></label>
+    <label class="opt"><span data-t="remindAt"></span><input type="time" id="wTime"></label>
+    <p id="wState" class="note" role="status"></p>
+    <details class="fold" id="wCalendar"><summary data-t="byCalendar"></summary>
+    <div class="row"><button id="wGoogle" data-needs="net" data-t="toGoogle"></button><button id="wFile" data-t="toFile"></button></div>
+    <p id="wOld" class="note warn" role="status" hidden></p>
+    <p class="note" data-t="remindNote"></p>
+    </details>
+    <h3 data-t="fixedTitle"></h3>
+    <label class="opt"><span data-t="kahf"></span><input type="checkbox" role="switch" data-fixed="kahf"></label>
+    <label class="opt"><span data-t="mulk"></span><input type="checkbox" role="switch" data-fixed="mulk"></label>
+    <h3 data-t="history"></h3>
+    <div class="month"><button class="icon" id="hPrev" data-label="prevMonth"><svg><use href="#i-left"/></svg></button><b id="hMonth" aria-live="polite"></b><button class="icon" id="hNext" data-label="nextMonth"><svg><use href="#i-right"/></svg></button></div>
+    <div id="hGrid" class="days"></div>
+    <p id="hSum" class="note"></p>
+    <h3 id="hKhatmasName" data-t="khatmas" hidden></h3><ul id="hKhatmas" class="offlist"></ul>
   </div>
 </dialog>
 
@@ -201,6 +249,7 @@
 <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="1.500"/><path d="M5 16V4h11"/></symbol>
 <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></symbol>
 <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m-5-4.500 5 5 5-5M5 20h14"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 5 5 9-11"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
 <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
 </defs></svg>

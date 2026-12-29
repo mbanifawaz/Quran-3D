@@ -4,3 +4,4 @@ node_modules/
 *.keystore
 key.properties
 tv-build/*-debug.apk
+.wrangler/

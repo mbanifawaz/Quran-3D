@@ -6,6 +6,8 @@ const root = import.meta.dirname;
 const port = Number(process.argv[2]) || 8123;
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.woff2': 'font/woff2' };
 const clients = new Set();
+// The reminder server, when its key was made: node wird-server/key.mjs
+const wird = await import('./wird-server/dev.mjs').then(m => m.local(`http://localhost:${port}`)).catch(e => { console.log('no reminder server here:', e.message); });
 const reload = '<script src="/__live.js"></script>';
 let timer;
 fs.watch(root, { recursive: true }, (_, f) => {
@@ -24,6 +26,7 @@ http.createServer((req, res) => {
     return;
   }
   if (url === '/__live.js') { res.writeHead(200, { 'content-type': 'text/javascript' }).end("new EventSource('/__live').onmessage=()=>location.reload()"); return; }
+  if (url.startsWith('/wird-api/') && wird) { wird(req, res, url.slice(9)).catch(e => { console.error(e); res.writeHead(500).end(); }); return; }
   const file = path.join(root, url.endsWith('/') ? url + 'index.html' : url);
   if (!file.startsWith(root + path.sep) || url.includes('/.')) { res.writeHead(403).end(); return; }
   fs.readFile(file, (err, data) => {

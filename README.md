@@ -2,7 +2,7 @@
 
 A 3D Madinah mushaf (Hafs, 604 pages) with recitation, for phones and computers. Created by Munes Bani Fawaz.
 
-Plain HTML, CSS and JavaScript: no build step, no packages to install, no accounts, no backend.
+Plain HTML, CSS and JavaScript: no build step, no packages to install, no accounts, no backend. Only the optional daily reminder uses a small server: [wird-server/README.md](wird-server/README.md).
 
 ## Run
 
@@ -44,6 +44,8 @@ ayah begins at that ayah, and play after a pause goes on from the same word. Rec
 The connection button in the top bar switches the app offline for testing; controls that need internet are hidden while offline. Sound controls stay when at least one surah is saved.
 
 `CHANGELOG.md` is what the app shows under "What's new". Add each release there, in both languages.
+
+The daily wird (`js/wird.js`, panel in `js/wird-ui.js`) is an amount a day (pages, quarters, hizbs or juz) or a khatma by a date, for the general reading or for each named one. A page counts after it has been open long enough to be read (about 20 seconds for a full page), not while a recitation plays; it moves the wird only near its place. The reminder (`js/reminder.js`) is a notification at the chosen time, sent by [the small server](wird-server/README.md) and worded on the device; it follows every change and stays quiet on days that are finished. An event in the reader's own calendar is offered as well.
 
 Several named readings can run side by side; each keeps its own page, moves on with the page turns, and is left in place by a far jump. The last page, the readings and the bookmarks are kept on the device, so the address stays clean. A link ending in `#p=255` goes to that page once; the mushaf still starts closed if that setting is on.
 

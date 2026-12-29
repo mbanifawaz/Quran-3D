@@ -2,6 +2,30 @@
 
 The app shows this file under "What's new". Newest first: one `##` per day, with the same list in both languages.
 
+## 2026-12-29
+
+### العربية
+
+- الورد اليومي بشكل جديد: حدّد مقداره بالصفحات أو الأرباع أو الأحزاب أو الأجزاء، وابدأ من أي مكان.
+- ختمة بموعد: اختر المدة أو تاريخ الختم، ويُحسب لك المقدار اليومي. وإن فاتك يوم وُزّع الباقي على الأيام المتبقية.
+- لكل قراءة وردها: ختمة وحفظ ومراجعة معًا.
+- ورد اليوم على الصفحة الأولى، وخط يمتلئ أعلى الشاشة وأنت تقرأ.
+- تُحسب الصفحة بعد بقائها مفتوحة وقتًا يكفي لقراءتها، لا بمجرد تقليبها. وزر «أتممت ورد اليوم» لمن قرأ من مصحف آخر، وزر «وقفت هنا» عند الضغط على آية.
+- تذكير يومي بإشعار في الوقت الذي تختاره، يتبع أي تغيير في وردك، ولا يصلك إن أتممته. وعلى iPhone يعمل بعد تثبيت التطبيق على الشاشة الرئيسية. ويمكن أيضًا إضافته إلى تقويم جهازك.
+- تقويم لأيام القراءة، وسجل للختمات.
+- سورة الكهف يوم الجمعة وسورة الملك كل ليلة، اختياريتان.
+
+### English
+
+- A new daily wird: set it in pages, quarters, hizbs or juz, and start from anywhere.
+- Khatma by a date: choose how long or an end date, and the daily amount is worked out for you. If you miss a day, the rest is spread over the days left.
+- A wird for each reading: a khatma, memorising and revision side by side.
+- Today's wird on the first page, and a line at the top that fills as you read.
+- A page counts after it has been open long enough to read it, not when you only turn past it. “I finished today's wird” is for reading from another mushaf, and “Stopped” appears when you press an ayah.
+- A daily reminder as a notification at the time you choose. It follows any change to your wird, and does not come once you have finished. On iPhone it works after adding the app to the Home Screen. You can also add it to your calendar.
+- A calendar of your reading days, and a list of your khatmas.
+- Al-Kahf on Friday and al-Mulk every night, both optional.
+
 ## 2026-12-28
 
 ### العربية
